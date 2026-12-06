@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -181,6 +182,13 @@ public class WaWebActivity extends AppCompatActivity {
             }
         });
 
+        // Mantener la conexión viva aunque la app pase a segundo plano (p. ej. al vincular).
+        try {
+            if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, 42);
+            ContextCompat.startForegroundService(this, new Intent(this, ConexionService.class));
+        } catch (Exception ignored) { }
+
         if (savedInstanceState != null) web.restoreState(savedInstanceState);
         else web.loadUrl(URL);
     }
@@ -278,6 +286,12 @@ public class WaWebActivity extends AppCompatActivity {
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         web.saveState(out);
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopService(new Intent(this, ConexionService.class));
+        super.onDestroy();
     }
 
     @Override

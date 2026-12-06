@@ -9,8 +9,8 @@ permissions:
   contents: write
 
 env:
-  VERSION_CODE: "3"
-  VERSION_NAME: "1.1.1"
+  VERSION_CODE: "4"
+  VERSION_NAME: "1.1.2"
   BUILD_TOOLS: "35.0.0"
   ANDROID_API: "35"
 
