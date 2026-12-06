@@ -9,7 +9,7 @@
   const SAFE_BYTES = 900_000;          // margen para la estimación (verde = estimado ≤ 900 KB)
   const MAX_AUDIO_BYTES = 1_000_000;   // límite de WhatsApp Web para el audio del sticker
   const SAMPLE_RATE = 48000;
-  const CAPTURE_MEM_BYTES = 320e6;     // memoria máxima para los cuadros capturados (10 s a 30 fps caben a 512 px)
+  const CAPTURE_MEM_BYTES = 110e6;     // memoria máxima para los cuadros capturados (10 s a 30 fps caben a 512 px)
   const SIDES = [512, 448, 384, 320, 256, 224, 192, 160, 128, 96, 64];
   const FPS_LIST = [30, 25, 20, 15, 12, 10, 8, 6, 5];
   const Q_MIN = 0.15;

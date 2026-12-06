@@ -466,5 +466,15 @@
     return out;
   }
 
-  window.Motor = { MAX_SEG, SIDE, guessKind, probeVisual, probeAudio, hasAudioTrack, decodeAudio, crear, encodeAudioFile, capabilities, loadVideo, seek, freeVideo };
+  // Mezcla del trabajo como WAV (para el motor de stickers WebP + Ogg).
+  async function mezclarWav(job) {
+    const dur = Math.min(MAX_SEG, Math.max(0.3, job.dur));
+    const sources = [];
+    if (job.music) sources.push({ file: job.music.file, start: job.music.start, gain: job.music.gain });
+    if (job.original && job.visual.kind === "video") sources.push({ file: job.visual.file, start: job.visual.start, gain: job.original.gain, optional: true });
+    const mix = await mixAudio({ dur, sources, fadeOutMs: job.fadeOutMs || 0 });
+    return { file: new File([wavBlob(mix.pcm)], "mezcla.wav", { type: "audio/wav" }), dur, silent: mix.peak < 0.001 };
+  }
+
+  window.Motor = { mezclarWav, MAX_SEG, SIDE, guessKind, probeVisual, probeAudio, hasAudioTrack, decodeAudio, crear, encodeAudioFile, capabilities, loadVideo, seek, freeVideo };
 })();

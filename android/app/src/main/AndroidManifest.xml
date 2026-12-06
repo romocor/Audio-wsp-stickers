@@ -27,6 +27,7 @@
 
         <activity
             android:name=".WaWebActivity"
+            android:launchMode="singleTask"
             android:label="WhatsApp + sonido"
             android:theme="@style/AppTheme.NoActionBar"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode"

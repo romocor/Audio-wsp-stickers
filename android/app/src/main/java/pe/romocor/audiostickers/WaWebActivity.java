@@ -22,6 +22,14 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.TextView;
+import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
+import android.util.Base64;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.Toast;
@@ -56,6 +64,9 @@ public class WaWebActivity extends AppCompatActivity {
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingPermission;
     private String bundle;
+    private TextView banner;
+    private boolean paginaLista = false;
+    private boolean enviando = false;
 
     private final ActivityResultLauncher<Intent> filePicker = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(), result -> {
@@ -81,16 +92,22 @@ public class WaWebActivity extends AppCompatActivity {
         web = new WebView(this);
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Botones flotantes: abrir el panel de stickers y volver a la app.
+        // Barra de estado del envío (arriba) y botones pequeños (abajo a la izquierda).
+        banner = new TextView(this);
+        banner.setTextColor(Color.WHITE);
+        banner.setTextSize(15);
+        banner.setPadding(dp(16), dp(12), dp(16), dp(12));
+        banner.setBackgroundColor(Color.parseColor("#008069"));
+        banner.setVisibility(View.GONE);
+        root.addView(banner, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+
         LinearLayout barra = new LinearLayout(this);
         barra.setOrientation(LinearLayout.VERTICAL);
-        barra.addView(boton("🔊 Sticker", "#00a884", v -> js("window.WAAS&&WAAS.togglePanel?WAAS.togglePanel():alert('Espera a que WhatsApp termine de cargar')")));
-        barra.addView(boton("📋", "#54656f", v -> copiarRegistro()));
-        barra.addView(boton("↻", "#54656f", v -> web.reload()));
-        barra.addView(boton("✕", "#54656f", v -> finish()));
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.BOTTOM);
-        int m = dp(14);
-        lp.setMargins(m, m, m, dp(90));
+        barra.addView(boton("✕", "#cc54656f", v -> finish()));
+        barra.addView(boton("📋", "#cc54656f", v -> copiarRegistro()));
+        barra.addView(boton("↻", "#cc54656f", v -> { enviando = false; paginaLista = false; web.reload(); }));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START | Gravity.CENTER_VERTICAL);
+        lp.setMargins(dp(6), 0, 0, 0);
         root.addView(barra, lp);
         setContentView(root);
 
@@ -118,7 +135,18 @@ public class WaWebActivity extends AppCompatActivity {
                     Collections.singleton("https://web.whatsapp.com"));
         }
 
+        web.addJavascriptInterface(new Puente(), "StickersApp");
+
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                // Sin esto, si el navegador interno se queda sin memoria, se cierra toda la app.
+                Toast.makeText(WaWebActivity.this, "WhatsApp Web se reinició por falta de memoria", Toast.LENGTH_LONG).show();
+                enviando = false;
+                recreate();
+                return true;
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
@@ -129,7 +157,7 @@ public class WaWebActivity extends AppCompatActivity {
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                if (url != null && url.startsWith(URL)) inyectar();
+                if (url != null && url.startsWith(URL)) { inyectar(); paginaLista = true; enviarPendiente(); }
             }
         });
 
@@ -193,6 +221,70 @@ public class WaWebActivity extends AppCompatActivity {
         else web.loadUrl(URL);
     }
 
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (paginaLista) enviarPendiente();
+    }
+
+    private void estado(String t) {
+        runOnUiThread(() -> { banner.setText(t); banner.setVisibility(t == null || t.isEmpty() ? View.GONE : View.VISIBLE); });
+    }
+
+    private static String b64(File f) throws Exception {
+        try (InputStream in = new FileInputStream(f); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[65536]; int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+        }
+    }
+
+    private void enviarPendiente() {
+        if (enviando) return;
+        File dir = new File(getCacheDir(), "envio");
+        File w = new File(dir, "sticker.webp"), o = new File(dir, "sonido.ogg"), inf = new File(dir, "info.json");
+        if (!w.exists() || !o.exists()) return;
+        String webp, ogg, info;
+        try {
+            webp = b64(w); ogg = b64(o);
+            info = new String(android.util.Base64.decode(b64(inf), Base64.DEFAULT), StandardCharsets.UTF_8);
+            new org.json.JSONObject(info);
+        } catch (Exception e) { estado("No se pudo leer el sticker: " + e.getMessage()); return; }
+        enviando = true;
+        estado("⏳ Preparando el envío…");
+        String js = "(async()=>{const E=t=>{try{StickersApp.estado(String(t))}catch(e){}};const sl=ms=>new Promise(r=>setTimeout(r,ms));" +
+                "try{let me=null;for(let i=0;i<900&&!me;i++){try{if(window.WAAS&&WAAS.wa&&WAAS.wa.hasLoader()){const M=WAAS.wa.ns('WAWebUserPrefsMeUser');" +
+                "me=(M.getMaybeMePnUser&&M.getMaybeMePnUser())||(M.getMaybeMeLidUser&&M.getMaybeMeLidUser())||null;if(me&&!WAAS.wa.ns('WAWebChatCollection').ChatCollection)me=null}}catch(e){}" +
+                "if(!me){if(i===6)E('🔗 Vincula tu WhatsApp: toca «Vincular con número de teléfono» (el sticker se enviará solo al terminar)');await sl(1000)}}" +
+                "if(!me)throw new Error('WhatsApp Web no inició sesión');E('⏳ Conectando con tu WhatsApp…');await sl(6000);" +
+                "const b=(s,t)=>new Blob([Uint8Array.from(atob(s),c=>c.charCodeAt(0))],{type:t});" +
+                "await WAAS.run('enviar-apk',()=>WAAS.wa.publish({webp:b('" + webp + "','image/webp'),ogg:b('" + ogg + "','audio/ogg; codecs=opus'),info:" + info + "}," +
+                "{destino:'propio',abrirReenviar:true,onProgress:t=>E('⏳ '+t)}));StickersApp.terminado(true,'')}" +
+                "catch(e){StickersApp.terminado(false,String(e&&e.message||e))}})();";
+        web.evaluateJavascript(js, null);
+    }
+
+    private class Puente {
+        @JavascriptInterface
+        public void estado(String t) { WaWebActivity.this.estado(t); }
+
+        @JavascriptInterface
+        public void terminado(boolean ok, String error) {
+            runOnUiThread(() -> {
+                enviando = false;
+                if (ok) {
+                    File dir = new File(getCacheDir(), "envio");
+                    new File(dir, "sticker.webp").delete(); new File(dir, "sonido.ogg").delete(); new File(dir, "info.json").delete();
+                    estado("✅ Enviado a tu chat «Tú». Elige a quién reenviarlo, o toca ✕ para volver.");
+                    banner.postDelayed(() -> estado(""), 8000);
+                } else {
+                    estado("❌ No se pudo enviar: " + error + "  · Toca ↻ para reintentar o 📋 para copiar el registro.");
+                }
+            });
+        }
+    }
+
     private void copiarRegistro() {
         web.evaluateJavascript("(function(){try{return JSON.stringify({version:(window.WAAS&&WAAS.VERSION)||null,ua:navigator.userAgent,entradas:(window.WAAS&&WAAS.entries||[]).slice(-500)})}catch(e){return 'error: '+e}})()", res -> {
             String txt = res;
@@ -252,15 +344,17 @@ public class WaWebActivity extends AppCompatActivity {
         b.setText(txt);
         b.setAllCaps(false);
         b.setTextColor(Color.WHITE);
-        b.setTextSize(15);
+        b.setTextSize(14);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor(color));
-        bg.setCornerRadius(dp(24));
+        bg.setCornerRadius(dp(20));
         b.setBackground(bg);
         b.setElevation(dp(6));
-        b.setPadding(dp(16), 0, dp(16), 0);
+        b.setPadding(0, 0, 0, 0);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
         b.setOnClickListener(l);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(40), dp(40));
         p.setMargins(0, dp(6), 0, 0);
         p.gravity = Gravity.END;
         b.setLayoutParams(p);

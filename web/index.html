@@ -17,20 +17,18 @@
   </header>
 
   <main id="app">
-    <!-- Envío directo -->
+    <!-- Vinculación -->
     <section class="card destacado" id="secDirecto">
-      <h2>🚀 Enviar sticker con sonido directo</h2>
-      <div class="muted">Si tu WhatsApp todavía no tiene el botón 🔊 al crear stickers, usa esto: abre WhatsApp Web dentro de la app y envía el sticker con sonido sin depender de ese botón.</div>
-      <button class="big-btn go" id="btnDirecto">💬 Abrir WhatsApp + sonido</button>
+      <h2>🔗 WhatsApp vinculado</h2>
+      <div class="muted">Para enviar stickers <b>con sonido</b> la app usa WhatsApp Web por detrás. Vincúlalo una sola vez; luego solo creas el sticker aquí y se envía solo.</div>
+      <button class="sec-btn" id="btnDirecto">🔗 Vincular / abrir WhatsApp Web</button>
       <details class="muted">
-        <summary>Primera vez: cómo vincular (1 minuto)</summary>
+        <summary>Cómo vincular (1 minuto)</summary>
         <ol>
-          <li>Toca <b>Abrir WhatsApp + sonido</b>. Si aparece un código QR, toca <b>Vincular con número de teléfono</b> y escribe tu número.</li>
-          <li>Mejor en <b>pantalla dividida</b> (Recientes › mantener presionado el ícono › Pantalla dividida) con WhatsApp en la otra mitad. Te muestra un código de 8 letras. Ve a WhatsApp › ⋮ › <b>Dispositivos vinculados</b> › <b>Vincular dispositivo</b> › <b>Vincular con número de teléfono</b> y escribe ese código (o toca la notificación que te llega). Hazlo en menos de un minuto; si falla, pide un código nuevo.</li>
-          <li>Vuelve a esta app: queda vinculada y no tendrás que repetirlo.</li>
-          <li>Toca <b>🔊 Sticker</b> (abajo a la derecha), elige video o foto y sonido (biblioteca, grabación o tu música) y <b>Crear y enviar</b>. Se envía a tu chat «Tú» y se abre <b>Reenviar</b> para mandarlo a quien quieras.</li>
+          <li>Toca <b>Vincular</b>. En la pantalla de WhatsApp Web toca <b>Vincular con número de teléfono</b> y escribe tu número.</li>
+          <li>Te da un código de 8 letras. En WhatsApp › ⋮ › <b>Dispositivos vinculados</b> › <b>Vincular dispositivo</b> › <b>Vincular con número de teléfono</b>, escríbelo en menos de un minuto (mejor en pantalla dividida).</li>
+          <li>Cuando veas tus chats, toca ✕ y vuelve aquí.</li>
         </ol>
-        Tip: gira el teléfono o haz zoom con dos dedos si WhatsApp Web se ve pequeño. Usa WhatsApp Web de forma no oficial; puede dejar de funcionar si WhatsApp cambia.
       </details>
     </section>
 
@@ -131,7 +129,9 @@
     <section class="card off" id="secCrear">
       <h2><span class="n">4</span>Crear</h2>
       <div class="muted" id="resumen"></div>
-      <button class="big-btn go" id="btnCrear">✨ Crear sticker con sonido</button>
+      <button class="big-btn go" id="btnEnviar">🚀 Crear y enviar sticker con sonido</button>
+      <div class="muted center">Se envía a tu chat «Tú» y se abre <b>Reenviar</b> para mandarlo a quien quieras.</div>
+      <button class="sec-btn" id="btnCrear">🎬 Solo crear video (para el creador de stickers de WhatsApp)</button>
       <div id="progreso" hidden>
         <div class="bar"><div id="barra"></div></div>
         <div class="label-row"><span class="muted" id="progTxt"></span><button class="mini" id="btnCancelar">Cancelar</button></div>
@@ -146,7 +146,6 @@
           <button class="sec-btn" id="btnCompartir">📤 Compartir…</button>
           <button class="sec-btn" id="btnAudio">🎵 Guardar solo el audio</button>
           <button class="sec-btn" id="btnWhatsApp">💬 Abrir WhatsApp</button>
-          <button class="sec-btn" id="btnDirecto2">🚀 Enviar con sonido directo (WhatsApp Web)</button>
         </div>
         <div class="guia">
           <b>Cómo convertirlo en sticker con sonido en WhatsApp</b>
@@ -157,7 +156,7 @@
             <li>Toca el botón de sonido 🔊 y elige <b>mantener el audio original</b>.</li>
             <li>Guarda el sticker y envíalo. ¡Suena al tocarlo!</li>
           </ol>
-          <div class="muted">Si no ves el botón 🔊, actualiza WhatsApp: los stickers con sonido se están activando de a pocos. Otra opción: en el paso 4 elige <b>importar audio</b> y usa el archivo de <b>Guardar solo el audio</b>. Y si no tienes ese botón, usa <b>🚀 Enviar con sonido directo</b>.</div>
+          <div class="muted">Si no ves el botón 🔊, actualiza WhatsApp: los stickers con sonido se están activando de a pocos. Otra opción: en el paso 4 elige <b>importar audio</b> y usa el archivo de <b>Guardar solo el audio</b>. Y si no tienes ese botón, usa <b>🚀 Crear y enviar sticker con sonido</b>.</div>
         </div>
       </div>
     </section>
@@ -179,6 +178,8 @@
   </dialog>
 
   <script src="js/capacitor.js"></script>
+  <script src="wa/logger.js"></script>
+  <script src="wa/convert.js"></script>
   <script src="js/mp4-muxer.js"></script>
   <script src="js/biblioteca.js"></script>
   <script src="js/motor.js"></script>

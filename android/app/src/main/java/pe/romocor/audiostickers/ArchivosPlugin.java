@@ -137,6 +137,30 @@ public class ArchivosPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void enviarSticker(PluginCall call) {
+        String webp = call.getString("webp"), ogg = call.getString("ogg"), info = call.getString("info", "{}");
+        if (webp == null || ogg == null) { call.reject("Falta el sticker o el audio"); return; }
+        try {
+            File dir = new File(getContext().getCacheDir(), "envio");
+            if (!dir.exists()) dir.mkdirs();
+            escribir(new File(dir, "sticker.webp"), Base64.decode(webp, Base64.DEFAULT));
+            escribir(new File(dir, "sonido.ogg"), Base64.decode(ogg, Base64.DEFAULT));
+            escribir(new File(dir, "info.json"), info.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            Intent i = new Intent(getContext(), WaWebActivity.class);
+            i.putExtra("enviar", true);
+            i.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            getActivity().startActivity(i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("No se pudo preparar el envío: " + e.getMessage(), e);
+        }
+    }
+
+    private static void escribir(File f, byte[] d) throws Exception {
+        try (FileOutputStream os = new FileOutputStream(f)) { os.write(d); }
+    }
+
+    @PluginMethod
     public void info(PluginCall call) {
         JSObject r = new JSObject();
         r.put("whatsapp", paqueteWhatsApp());

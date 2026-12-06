@@ -372,6 +372,7 @@
     $("secFormato").classList.toggle("off", !ok || S.busy);
     $("secCrear").classList.toggle("off", !ok && !S.result);
     $("btnCrear").disabled = !ok || S.busy;
+    $("btnEnviar").disabled = !ok || S.busy;
     $("vTrimLbl").textContent = S.visual && S.visual.kind === "video" ? fmtS(D()) : "";
     if (S.visual) {
       const partes = [S.visual.kind === "video" ? "Video " + fmtS(D()) : S.visual.kind === "anim" ? "GIF" : "Foto"];
@@ -439,13 +440,46 @@
     if (Nativo.P) await Nativo.P.abrirWhatsApp(); else window.open("https://web.whatsapp.com", "_blank");
   }));
 
-  // ================================================================ envío directo (WhatsApp Web integrado)
-  async function abrirDirecto() {
-    if (Nativo.P) await Nativo.P.abrirWhatsAppWeb();
-    else alert("Esta opción funciona en la app de Android. En la computadora usa la extensión de Chrome.");
-  }
-  $("btnDirecto").addEventListener("click", () => conBoton($("btnDirecto"), abrirDirecto));
-  $("btnDirecto2").addEventListener("click", () => conBoton($("btnDirecto2"), abrirDirecto));
+  // ================================================================ envío como sticker con sonido (WhatsApp Web integrado)
+  $("btnDirecto").addEventListener("click", () => conBoton($("btnDirecto"), async () => {
+    if (Nativo.P) await Nativo.P.abrirWhatsAppWeb(); else alert("Esto funciona en la app de Android. En la computadora usa la extensión de Chrome.");
+  }));
+  $("btnEnviar").addEventListener("click", async () => {
+    if (!listo() || S.busy) return;
+    pararPrevia(); prevAudio.pause();
+    S.busy = true; S.abort = new AbortController(); refresh();
+    $("progreso").hidden = false; $("error").hidden = true;
+    const prog = (txt, f) => { $("progTxt").textContent = txt; if (f != null) $("barra").style.width = Math.round(f * 100) + "%"; };
+    const v = S.visual;
+    try {
+      prog("Mezclando el sonido…", 0.02);
+      const job = {
+        visual: { kind: v.kind, file: v.file, start: v.kind === "video" ? S.vStart : 0 }, dur: D(),
+        music: S.sound ? { file: S.sound.file, start: S.aStart, gain: S.musicVol / 100 } : null,
+        original: v.kind === "video" && v.hasAudio && S.origVol > 0 ? { gain: S.origVol / 100 } : null,
+        fadeOutMs: S.fadeOut ? 600 : 0,
+      };
+      const mez = await Motor.mezclarWav(job);
+      if (mez.silent) throw new Error("El sonido quedó en silencio: sube el volumen o elige otro sonido.");
+      const visual = v.kind === "video" ? { kind: "video", file: v.file, start: S.vStart, dur: mez.dur }
+        : v.kind === "anim" ? { kind: "gif", file: v.file, start: 0, dur: Math.min(MAX, v.duration || mez.dur) }
+        : { kind: "image", file: v.file };
+      const r = await WAAS.convert({
+        visual, audio: { file: mez.file, start: 0, dur: mez.dur }, fit: "repetir",
+        mode: S.framing === "recortar" ? "recortar" : "ajustar",
+        onProgress: (t, f) => prog(t, f == null ? null : 0.1 + 0.85 * f), signal: S.abort.signal,
+      });
+      App.log("sticker", { webp: r.webp.size, ogg: r.ogg.size, lado: r.info.lado, fps: r.info.fps });
+      prog(`Sticker listo (${fmtB(r.webp.size)} + audio ${fmtB(r.ogg.size)}). Abriendo WhatsApp…`, 1);
+      if (!Nativo.P) { descargar(r.webp, "sticker.webp"); descargar(r.ogg, "sonido.ogg"); return; }
+      await Nativo.P.enviarSticker({ webp: await blobToB64(r.webp), ogg: await blobToB64(r.ogg), info: JSON.stringify(r.info) });
+    } catch (e) {
+      if (e && e.name === "AbortError") prog("Cancelado", 0);
+      else { App.log("enviar-error", String(e && (e.stack || e.message) || e)); $("error").hidden = false; $("error").textContent = "No se pudo crear el sticker: " + (e.message || e); }
+    } finally {
+      S.busy = false; S.abort = null; setTimeout(() => { $("progreso").hidden = true; }, 1500); refresh();
+    }
+  });
 
   // ================================================================ ayuda y arranque
   $("btnAyuda").addEventListener("click", () => $("dlgAyuda").showModal());
@@ -461,5 +495,5 @@
     const v = c.video ? "H.264 " + (c.videoHw === "prefer-hardware" ? "(hardware)" : "") : c.mediaRecorder.length ? "grabación en tiempo real" : "⚠️ sin códec de video";
     $("caps").textContent = `Motor: ${v} · audio ${c.audio ? c.audio.toUpperCase() : "por grabación"} · ${Biblioteca.lista.length} sonidos`;
   });
-  App.log("inicio", { version: "1.1.0", nativo: Nativo.isNative });
+  App.log("inicio", { version: "1.2.0", nativo: Nativo.isNative });
 })();
