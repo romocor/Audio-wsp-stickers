@@ -48,7 +48,7 @@ import java.util.regex.Pattern;
 public class WaWebActivity extends AppCompatActivity {
 
     private static final String URL = "https://web.whatsapp.com/";
-    private static final String[] SCRIPTS = {"logger", "convert", "biblioteca", "sounds", "wa", "ui", "main"};
+    private static final String[] SCRIPTS = {"logger", "convert", "biblioteca", "sounds", "wa", "ui", "main", "apk"};
     private static final int REQ_MIC = 41;
 
     private WebView web;
@@ -84,6 +84,7 @@ public class WaWebActivity extends AppCompatActivity {
         LinearLayout barra = new LinearLayout(this);
         barra.setOrientation(LinearLayout.VERTICAL);
         barra.addView(boton("🔊 Sticker", "#00a884", v -> js("window.WAAS&&WAAS.togglePanel?WAAS.togglePanel():alert('Espera a que WhatsApp termine de cargar')")));
+        barra.addView(boton("📋", "#54656f", v -> copiarRegistro()));
         barra.addView(boton("↻", "#54656f", v -> web.reload()));
         barra.addView(boton("✕", "#54656f", v -> finish()));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.BOTTOM);
@@ -182,6 +183,16 @@ public class WaWebActivity extends AppCompatActivity {
 
         if (savedInstanceState != null) web.restoreState(savedInstanceState);
         else web.loadUrl(URL);
+    }
+
+    private void copiarRegistro() {
+        web.evaluateJavascript("(function(){try{return JSON.stringify({version:(window.WAAS&&WAAS.VERSION)||null,ua:navigator.userAgent,entradas:(window.WAAS&&WAAS.entries||[]).slice(-500)})}catch(e){return 'error: '+e}})()", res -> {
+            String txt = res;
+            try { txt = new org.json.JSONArray("[" + res + "]").getString(0); } catch (Exception ignored) { }
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("registro stickers", txt));
+            Toast.makeText(this, "Registro copiado (" + txt.length() / 1024 + " KB). Pégalo en el chat con Claude.", Toast.LENGTH_LONG).show();
+        });
     }
 
     private void inyectar() {
