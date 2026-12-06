@@ -67,3 +67,5 @@ dialog::backdrop { background: rgba(0,0,0,.5); }
 .trim .h::after { content:""; position:absolute; left:9px; top:16px; bottom:16px; width:6px; border-left:2px solid rgba(255,255,255,.85); border-right:2px solid rgba(255,255,255,.85); }
 .trim .ph { position:absolute; top:-6px; bottom:-6px; width:2px; margin-left:-1px; background:var(--fg); pointer-events:none; }
 .trim-times { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); margin: 0 12px; }
+.card.destacado { border: 2px solid var(--verde2); }
+.card.destacado details { margin-top: 6px; } .card.destacado ol { padding-left: 20px; } .card.destacado li { margin: 4px 0; }

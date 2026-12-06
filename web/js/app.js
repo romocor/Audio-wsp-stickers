@@ -439,6 +439,14 @@
     if (Nativo.P) await Nativo.P.abrirWhatsApp(); else window.open("https://web.whatsapp.com", "_blank");
   }));
 
+  // ================================================================ envío directo (WhatsApp Web integrado)
+  async function abrirDirecto() {
+    if (Nativo.P) await Nativo.P.abrirWhatsAppWeb();
+    else alert("Esta opción funciona en la app de Android. En la computadora usa la extensión de Chrome.");
+  }
+  $("btnDirecto").addEventListener("click", () => conBoton($("btnDirecto"), abrirDirecto));
+  $("btnDirecto2").addEventListener("click", () => conBoton($("btnDirecto2"), abrirDirecto));
+
   // ================================================================ ayuda y arranque
   $("btnAyuda").addEventListener("click", () => $("dlgAyuda").showModal());
   const pie = document.querySelector(".pie");
@@ -453,5 +461,5 @@
     const v = c.video ? "H.264 " + (c.videoHw === "prefer-hardware" ? "(hardware)" : "") : c.mediaRecorder.length ? "grabación en tiempo real" : "⚠️ sin códec de video";
     $("caps").textContent = `Motor: ${v} · audio ${c.audio ? c.audio.toUpperCase() : "por grabación"} · ${Biblioteca.lista.length} sonidos`;
   });
-  App.log("inicio", { version: "1.0.0", nativo: Nativo.isNative });
+  App.log("inicio", { version: "1.1.0", nativo: Nativo.isNative });
 })();

@@ -131,6 +131,12 @@ public class ArchivosPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void abrirWhatsAppWeb(PluginCall call) {
+        getActivity().startActivity(new Intent(getContext(), WaWebActivity.class));
+        call.resolve();
+    }
+
+    @PluginMethod
     public void info(PluginCall call) {
         JSObject r = new JSObject();
         r.put("whatsapp", paqueteWhatsApp());
