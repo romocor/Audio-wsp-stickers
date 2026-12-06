@@ -1,0 +1,6 @@
+{
+  "appId": "pe.romocor.audiostickers",
+  "appName": "Stickers con Sonido",
+  "webDir": "web",
+  "android": { "allowMixedContent": false }
+}
