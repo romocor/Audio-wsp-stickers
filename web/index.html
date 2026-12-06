@@ -1,1 +1,169 @@
-<!doctype html><title>x</title>
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#008069">
+  <title>Stickers con Sonido</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>Stickers con Sonido</h1>
+      <div class="sub">Video o foto + música → sticker con sonido para WhatsApp</div>
+    </div>
+    <button class="icon-btn" id="btnAyuda" title="Ayuda">?</button>
+  </header>
+
+  <main id="app">
+    <!-- 1. Visual -->
+    <section class="card" id="secVisual">
+      <h2><span class="n">1</span>Video, foto o GIF</h2>
+      <label class="big-btn">
+        <input type="file" id="inVisual" accept="video/*,image/*" hidden>
+        <span>📹 Elegir de la galería</span>
+      </label>
+      <div class="muted" id="visualInfo">El sticker dura hasta 10 segundos.</div>
+      <div id="visualPrev" class="preview" hidden>
+        <video id="vPrev" playsinline webkit-playsinline preload="auto"></video>
+        <img id="iPrev" alt="" hidden>
+      </div>
+      <div id="vTrimWrap" hidden>
+        <div class="label-row"><span>Tramo del video</span><span class="muted" id="vTrimLbl"></span></div>
+        <div id="vTrim"></div>
+      </div>
+    </section>
+
+    <!-- 2. Sonido -->
+    <section class="card off" id="secSonido">
+      <h2><span class="n">2</span>Sonido</h2>
+      <div class="tabs" id="tabsSonido">
+        <button data-t="biblioteca" class="on">🎵 Biblioteca</button>
+        <button data-t="archivo">📁 Mi música</button>
+        <button data-t="grabar">🎙️ Grabar</button>
+      </div>
+
+      <div data-pane="biblioteca">
+        <input type="search" id="buscar" placeholder="Buscar sonido (risa, gato, cumpleaños…)" autocomplete="off">
+        <div class="chips" id="cats"></div>
+        <div class="lista" id="lista"></div>
+      </div>
+
+      <div data-pane="archivo" hidden>
+        <label class="big-btn alt">
+          <input type="file" id="inAudio" accept="audio/*,video/*,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac" hidden>
+          <span>🎶 Elegir canción o audio</span>
+        </label>
+        <div class="muted">MP3, M4A, OGG, WAV… o un video del que se toma el sonido.</div>
+      </div>
+
+      <div data-pane="grabar" hidden>
+        <button class="big-btn rec" id="btnRec">● Grabar</button>
+        <div class="muted" id="recInfo">Tu voz o lo que suene cerca (máximo 10 s).</div>
+      </div>
+
+      <div id="sonidoSel" class="sel-box" hidden>
+        <div class="label-row"><b id="sonidoNombre"></b><button class="mini" id="btnQuitarSonido">Quitar</button></div>
+        <div class="label-row"><span id="aTrimTitulo">Parte que suena</span><span class="muted" id="aTrimLbl"></span></div>
+        <div id="aTrim"></div>
+      </div>
+
+      <div id="mezcla" hidden>
+        <div class="slider-row" id="rowMusica">
+          <span>🎵 Volumen del sonido</span>
+          <input type="range" id="volMusica" min="0" max="150" value="100"><span class="val" id="volMusicaV">100 %</span>
+        </div>
+        <div class="slider-row" id="rowOriginal" hidden>
+          <span>🎬 Audio original del video</span>
+          <input type="range" id="volOriginal" min="0" max="150" value="0"><span class="val" id="volOriginalV">0 %</span>
+        </div>
+        <label class="chk"><input type="checkbox" id="fadeOut"> Desvanecer al final</label>
+      </div>
+      <button class="sec-btn" id="btnPrevia" hidden>▶ Vista previa</button>
+    </section>
+
+    <!-- 3. Formato -->
+    <section class="card off" id="secFormato">
+      <h2><span class="n">3</span>Formato</h2>
+      <div class="label-row"><span>Encuadre</span></div>
+      <div class="seg" id="segEncuadre">
+        <button data-v="recortar" class="on">Cuadrado (recortar)</button>
+        <button data-v="ajustar">Cuadrado (con borde)</button>
+        <button data-v="original">Original</button>
+      </div>
+      <div class="label-row" id="rowFondo" hidden><span>Color del borde</span>
+        <div class="colores" id="colores">
+          <button data-c="#ffffff" class="on" style="background:#fff"></button>
+          <button data-c="#000000" style="background:#000"></button>
+          <button data-c="#00ff00" style="background:#00ff00" title="Verde (para quitar el fondo después)"></button>
+          <button data-c="#25d366" style="background:#25d366"></button>
+          <button data-c="#ffd60a" style="background:#ffd60a"></button>
+          <button data-c="#ff4d6d" style="background:#ff4d6d"></button>
+        </div>
+      </div>
+      <div class="label-row"><span>Fluidez</span></div>
+      <div class="seg" id="segFps">
+        <button data-v="15">15 fps (rápido)</button>
+        <button data-v="24" class="on">24 fps</button>
+        <button data-v="30">30 fps</button>
+      </div>
+    </section>
+
+    <!-- 4. Crear -->
+    <section class="card off" id="secCrear">
+      <h2><span class="n">4</span>Crear</h2>
+      <div class="muted" id="resumen"></div>
+      <button class="big-btn go" id="btnCrear">✨ Crear sticker con sonido</button>
+      <div id="progreso" hidden>
+        <div class="bar"><div id="barra"></div></div>
+        <div class="label-row"><span class="muted" id="progTxt"></span><button class="mini" id="btnCancelar">Cancelar</button></div>
+      </div>
+      <div class="error" id="error" hidden></div>
+
+      <div id="resultado" hidden>
+        <video id="resVideo" controls playsinline loop></video>
+        <div class="muted center" id="resInfo"></div>
+        <div class="acciones">
+          <button class="big-btn go" id="btnGuardar">💾 Guardar en la galería</button>
+          <button class="sec-btn" id="btnCompartir">📤 Compartir…</button>
+          <button class="sec-btn" id="btnAudio">🎵 Guardar solo el audio</button>
+          <button class="sec-btn" id="btnWhatsApp">💬 Abrir WhatsApp</button>
+        </div>
+        <div class="guia">
+          <b>Cómo convertirlo en sticker con sonido en WhatsApp</b>
+          <ol>
+            <li>Toca <b>Guardar en la galería</b> (queda en Películas › StickersConSonido).</li>
+            <li>En WhatsApp abre un chat → 😊 → <b>Stickers</b> → <b>➕ Crear</b>.</li>
+            <li>Elige el video que guardaste. WhatsApp lo convierte en sticker animado.</li>
+            <li>Toca el botón de sonido 🔊 y elige <b>mantener el audio original</b>.</li>
+            <li>Guarda el sticker y envíalo. ¡Suena al tocarlo!</li>
+          </ol>
+          <div class="muted">Si no ves el botón 🔊, actualiza WhatsApp: los stickers con sonido se están activando de a pocos. Otra opción: en el paso 4 elige <b>importar audio</b> y usa el archivo de <b>Guardar solo el audio</b>.</div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="pie">
+      <div id="caps" class="muted"></div>
+      <div class="muted">Todo se procesa en tu teléfono; nada se sube a internet. Los 126 sonidos de la biblioteca se generan en la app y son libres de derechos (las melodías son obras de dominio público).</div>
+    </footer>
+  </main>
+
+  <dialog id="dlgAyuda">
+    <h3>¿Cómo funciona?</h3>
+    <p>1. Elige un <b>video</b> (recorta hasta 10 s), una <b>foto</b> o un <b>GIF</b>.</p>
+    <p>2. Elige el <b>sonido</b>: de la biblioteca, tu propia música o graba tu voz. En videos puedes mezclarlo con el audio original.</p>
+    <p>3. Toca <b>Crear</b>: se genera un video cuadrado con ese sonido.</p>
+    <p>4. <b>Guárdalo</b> y créalo como sticker en WhatsApp con «mantener audio original».</p>
+    <p class="muted">App no oficial, sin relación con WhatsApp ni Meta.</p>
+    <form method="dialog"><button class="big-btn go">Entendido</button></form>
+  </dialog>
+
+  <script src="js/capacitor.js"></script>
+  <script src="js/mp4-muxer.js"></script>
+  <script src="js/biblioteca.js"></script>
+  <script src="js/motor.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
