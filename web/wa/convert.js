@@ -5,12 +5,22 @@
   const log = (lvl, ev, data) => (WAAS.log ? WAAS.log(lvl, ev, data) : console.log(ev, data));
 
   const SIDE = 512;                    // lado máximo (WhatsApp usa 512; más grande no se ve mejor y pesa 4 veces más)
-  const MAX_STICKER_BYTES = 1_000_000; // el servidor de WhatsApp rechaza stickers más pesados (HTTP 413)
-  const SAFE_BYTES = 900_000;          // margen para la estimación (verde = estimado ≤ 900 KB)
+  // Modo paquete (APK): WAAS.config = { pack: true } -> 512×512 fijo y ≤ 500 KB, lo que exige la API de
+  // paquetes de WhatsApp. Sin él se mantiene el límite de envío de WhatsApp Web (1 MB, lado variable).
+  const PACK = () => !!(WAAS.config && WAAS.config.pack);
+  const MAX_FOR = () => (PACK() ? 495_000 : 1_000_000);
+  let MAX_STICKER_BYTES = 1_000_000; // el servidor de WhatsApp rechaza stickers más pesados (HTTP 413)
+  let SAFE_BYTES = 900_000;          // margen para la estimación (verde = estimado ≤ 900 KB)
   const MAX_AUDIO_BYTES = 1_000_000;   // límite de WhatsApp Web para el audio del sticker
   const SAMPLE_RATE = 48000;
   const CAPTURE_MEM_BYTES = 110e6;     // memoria máxima para los cuadros capturados (10 s a 30 fps caben a 512 px)
-  const SIDES = [512, 448, 384, 320, 256, 224, 192, 160, 128, 96, 64];
+  const ALL_SIDES = [512, 448, 384, 320, 256, 224, 192, 160, 128, 96, 64];
+  let SIDES = ALL_SIDES;
+  function applyConfig() {
+    MAX_STICKER_BYTES = MAX_FOR();
+    SAFE_BYTES = Math.round(MAX_STICKER_BYTES * 0.9);
+    SIDES = PACK() ? [512] : ALL_SIDES;
+  }
   const FPS_LIST = [30, 25, 20, 15, 12, 10, 8, 6, 5];
   const Q_MIN = 0.15;
   // Calidad WebP por lado: con menos píxeles conviene comprimir menos.
@@ -95,12 +105,35 @@
   const srcW = (s) => s.videoWidth || s.displayWidth || s.width;
   const srcH = (s) => s.videoHeight || s.displayHeight || s.height;
 
+  // mode: "recortar" | "ajustar" | { fill, zoom, x, y, text, textPos }
+  //   zoom multiplica la escala base; x, y desplazan en fracciones del lado; text va con borde.
   function drawFrame(ctx, v, mode, side) {
+    const m = typeof mode === "string" || !mode ? { fill: mode || "ajustar" } : mode;
     const vw = srcW(v), vh = srcH(v);
     ctx.clearRect(0, 0, side, side);
-    const s = mode === "recortar" ? Math.max(side / vw, side / vh) : Math.min(side / vw, side / vh);
+    const s = (m.fill === "recortar" ? Math.max(side / vw, side / vh) : Math.min(side / vw, side / vh)) * (m.zoom || 1);
     const w = vw * s, h = vh * s;
-    ctx.drawImage(v, (side - w) / 2, (side - h) / 2, w, h);
+    ctx.drawImage(v, (side - w) / 2 + (m.x || 0) * side, (side - h) / 2 + (m.y || 0) * side, w, h);
+    if (m.text) drawText(ctx, m.text, side, m.textPos || "abajo");
+  }
+
+  function drawText(ctx, text, side, pos) {
+    const fs = Math.round(side * 0.115);
+    ctx.save();
+    ctx.font = `900 ${fs}px "Arial Black", Impact, system-ui, sans-serif`;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+    const maxW = side * 0.92, words = String(text).trim().split(/\s+/), lines = [];
+    let cur = "";
+    for (const w of words) { const t = cur ? cur + " " + w : w; if (ctx.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; } else cur = t; }
+    if (cur) lines.push(cur);
+    const L = lines.slice(0, 3), lh = fs * 1.08;
+    const y0 = pos === "arriba" ? side * 0.04 + lh / 2 : side * 0.96 - lh * (L.length - 0.5);
+    L.forEach((ln, i) => {
+      const y = y0 + i * lh;
+      ctx.lineWidth = Math.max(3, fs * 0.2); ctx.strokeStyle = "#000"; ctx.strokeText(ln, side / 2, y);
+      ctx.fillStyle = "#fff"; ctx.fillText(ln, side / 2, y);
+    });
+    ctx.restore();
   }
 
   async function probeVideo(file) {
@@ -418,6 +451,11 @@
 
   function buildAnimatedWebp(frames, exif, side = SIDE) {
     // frames: [{payload, hasAlpha, durationMs}]
+    // Un paquete animado de WhatsApp debe tener stickers animados de verdad (≥ 2 cuadros).
+    if (PACK() && frames.length === 1) {
+      const d = frames[0].durationMs;
+      frames = [{ ...frames[0], durationMs: Math.max(8, Math.floor(d / 2)) }, { ...frames[0], durationMs: Math.max(8, d - Math.floor(d / 2)) }];
+    }
     const anyAlpha = frames.some((f) => f.hasAlpha);
     const vp8x = new Uint8Array(10);
     vp8x[0] = 0x02 | (anyAlpha ? 0x10 : 0) | (exif ? 0x08 : 0); // animación, alfa, EXIF
@@ -538,7 +576,7 @@
     }
     log("info", "webp:intentos", { side, fps, intentos: attempts });
     if (!best || best.bytes.length > MAX_STICKER_BYTES) {
-      throw new Error(`No cabe en 1 MB ni con la calidad mínima (${Math.round(best.bytes.length / 1000)} KB). Elige menos fps o menos resolución.`);
+      throw new Error(`No cabe en ${Math.round(MAX_STICKER_BYTES / 1000)} KB ni con la calidad mínima (${Math.round(best.bytes.length / 1000)} KB). Elige menos fps o menos resolución.`);
     }
     return best;
   }
@@ -800,6 +838,7 @@
     if (!visual) visual = { kind: "video", file, start, dur: duration };
     if (!audio) audio = { file: visual.file, start: visual.start, dur: visual.dur };
     const prog = onProgress || (() => {});
+    applyConfig();
     const t0 = performance.now();
     const vDur = visual.kind === "image" ? audio.dur : visual.dur;
     const dur = visual.kind === "image" || fit !== "independiente" ? audio.dur : vDur; // duración del sticker
@@ -817,9 +856,14 @@
       return an;
     }
 
-    const captureFps = captureFpsFor(dur);
+    let captureFps = captureFpsFor(dur);
+    if (PACK()) {
+      // El paquete exige 512 px: se baja la fluidez de captura para que quepa en memoria.
+      const maxSlots = Math.floor(CAPTURE_MEM_BYTES / (4 * SIDE * SIDE));
+      captureFps = FPS_LIST.find((f) => f <= captureFps && Math.ceil(capDur * f) <= maxSlots) || FPS_LIST[FPS_LIST.length - 1];
+    }
     const slots = Math.ceil(capDur * captureFps);
-    const captureSide = Math.max(64, Math.min(SIDE, Math.floor(Math.sqrt(CAPTURE_MEM_BYTES / (4 * slots)))));
+    const captureSide = PACK() ? SIDE : Math.max(64, Math.min(SIDE, Math.floor(Math.sqrt(CAPTURE_MEM_BYTES / (4 * slots)))));
     log("info", "analizar:parametros", {
       tipo: visual.kind, archivo: visual.file.name, bytes: visual.file.size, inicio: visual.start || 0, duracionImagen: vDur,
       audioAparte: audio.file !== visual.file, duracionAudio: audio.dur, ajuste: fit, duracionSticker: dur, modo: mode, captureFps, captureSide,
@@ -946,7 +990,7 @@
         const ok = an.cells.filter((x) => (side === "auto" || x.side === +side) && (fps === "auto" || x.fps === +fps) && x.estado !== "no" && x.estado !== "fuera");
         c = ok.sort((x, y) => y.score - x.score)[0];
       }
-      if (!c) throw new Error("Ninguna combinación cabe en 1 MB para este tramo");
+      if (!c) throw new Error("Ninguna combinación cabe en " + Math.round(MAX_STICKER_BYTES / 1000) + " KB para este tramo");
       const r = await create(an, { side: c.side, fps: c.fps, syncMs, still, onProgress, signal });
       r.analysis = { auto: an.auto, cells: an.cells, ms: an.ms, captureFps: an.captureFps, captureSide: an.captureSide };
       return r;
@@ -981,6 +1025,7 @@
   WAAS.retagWebp = retagWebp;
   WAAS.create = create;
   WAAS.release = release;
-  WAAS.limits = { SIDE, MAX_STICKER_BYTES, MAX_AUDIO_BYTES, SIDES, FPS_LIST };
+  WAAS.limits = { SIDE, get MAX_STICKER_BYTES() { applyConfig(); return MAX_STICKER_BYTES; }, MAX_AUDIO_BYTES, get SIDES() { applyConfig(); return SIDES; }, FPS_LIST };
+  WAAS.drawFrame = drawFrame;
   WAAS._internals = { buildOggOpus, buildAnimatedWebp, buildStillWebp, fitTimeline, exifWhatsApp, readChunks, plan, sha256b64, score };
 })();
