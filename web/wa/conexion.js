@@ -75,7 +75,7 @@
     host.style.display = S.oculto ? "none" : "";
     body.replaceChildren();
     const V = VISTAS[S.vista] || VISTAS.cargando;
-    body.append(...[].concat(V()));
+    body.append(...[].concat(V()).filter(Boolean));
   }
   const ir = (v) => { S.vista = v; pintar(); };
 

@@ -57,7 +57,7 @@ import java.util.regex.Pattern;
 public class WaWebActivity extends AppCompatActivity {
 
     private static final String URL = "https://web.whatsapp.com/";
-    private static final String[] SCRIPTS = {"logger", "convert", "biblioteca", "sounds", "wa", "conexion"};
+    private static final String[] SCRIPTS = {"logger", "wa", "conexion"};
     private static final int REQ_MIC = 41;
 
     private WebView web;

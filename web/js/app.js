@@ -1,64 +1,149 @@
-// Interfaz de Stickers con Sonido.
+// Stickers con Sonido 1.3: editor cuadrado (512×512), sonidos, paquetes para WhatsApp y envío con sonido.
 (() => {
   const $ = (id) => document.getElementById(id);
   const MAX = Motor.MAX_SEG;
+  const VERSION = "1.3.0";
 
-  // ================================================================ registro (para diagnosticar en el teléfono)
+  // ================================================================ utilidades
   const LOG = [];
   const App = (window.App = {
     log(ev, data) {
       const line = new Date().toISOString().slice(11, 19) + " " + ev + (data !== undefined ? " " + (typeof data === "string" ? data : JSON.stringify(data)) : "");
       LOG.push(line); if (LOG.length > 300) LOG.shift();
       console.log("[app]", line);
-      const box = $("logBox"); if (box) box.textContent = LOG.slice(-120).join("\n");
     },
   });
   window.addEventListener("error", (e) => App.log("error", String(e.message)));
   window.addEventListener("unhandledrejection", (e) => App.log("promesa", String(e.reason && e.reason.message || e.reason)));
+  const fmtS = (t) => Math.max(0, t).toFixed(1).replace(".", ",") + " s";
+  const fmtB = (b) => (b >= 1e6 ? (b / 1e6).toFixed(1).replace(".", ",") + " MB" : Math.round(b / 1000) + " KB");
+  const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const el = (tag, attrs, ...kids) => {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null) continue;
+      if (k === "class") e.className = v; else if (k.startsWith("on")) e[k] = v; else if (k === "value") e.value = v; else e.setAttribute(k, v);
+    }
+    for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+    return e;
+  };
+  let toastT = 0;
+  function toast(msg, ms = 2600) {
+    document.querySelectorAll(".toast").forEach((t) => t.remove());
+    const t = el("div", { class: "toast" }, msg); document.body.append(t);
+    clearTimeout(toastT); toastT = setTimeout(() => t.remove(), ms);
+  }
+  const blobToB64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
 
-  // ================================================================ formato peruano
-  // Coma decimal y espacio fino para miles (convención usada en Perú).
-  const nf1 = { format: (x) => x.toFixed(1).replace(".", ",") };
-  const nf0 = { format: (x) => String(Math.round(x)).replace(/\B(?=(\d{3})+(?!\d))/g, " ") };
-  const fmtS = (t) => nf1.format(Math.max(0, t)) + " s";
-  const fmtB = (b) => (b >= 1e6 ? nf1.format(b / 1e6) + " MB" : nf0.format(b / 1000) + " KB");
-  const norm = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  // ================================================================ almacén (nativo o de prueba en navegador)
+  const C = window.Capacitor;
+  const NATIVO = !!(C && C.isNativePlatform && C.isNativePlatform());
+  let P = null;
+  try { if (NATIVO) P = C.registerPlugin("Archivos"); } catch (e) { App.log("plugin", String(e)); }
 
-  // ================================================================ puente nativo (Capacitor)
-  const Nativo = (() => {
-    const C = window.Capacitor;
-    const isNative = !!(C && typeof C.isNativePlatform === "function" && C.isNativePlatform());
-    let P = null;
-    try { if (isNative) P = C.registerPlugin ? C.registerPlugin("Archivos") : C.Plugins.Archivos; } catch (e) { App.log("plugin", String(e)); }
-    return { isNative, P };
+  const Store = (() => {
+    if (P) {
+      let base = "";
+      const parse = (r) => { base = r.base; return JSON.parse(r.json).paquetes || []; };
+      return {
+        nativo: true,
+        listar: async () => parse(await P.paquetes()),
+        crear: async (nombre, autor) => { const r = await P.crearPaquete({ nombre, autor }); return { paquetes: parse(r), id: r.id }; },
+        editar: async (id, nombre, autor) => parse(await P.editarPaquete({ id, nombre, autor })),
+        borrar: async (id) => parse(await P.borrarPaquete({ id })),
+        guardar: async (o) => { const r = await P.guardarSticker(o); return { paquetes: parse(r), id: r.id }; },
+        borrarSticker: async (packId, stickerId) => parse(await P.borrarSticker({ packId, stickerId })),
+        mover: async (desde, hacia, stickerId) => parse(await P.moverSticker({ desde, hacia, stickerId })),
+        tray: async (packId, png) => parse(await P.guardarTray({ packId, png })),
+        agregar: (packId) => P.agregarAWhatsApp({ packId }),
+        estado: async (packId) => (await P.estadoPaquete({ packId })).agregado,
+        enviar: (packId, stickerId) => P.enviarGuardado({ packId, stickerId }),
+        url: (p, file) => C.convertFileSrc(base + "/" + p.id.replace(/[^A-Za-z0-9_.-]/g, "_") + "/" + file) + "?v=" + (p.version || 1),
+      };
+    }
+    // Navegador (pruebas): todo en memoria.
+    const mem = { paquetes: [], files: new Map(), urls: new Map() };
+    const b64blob = (b, t) => new Blob([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))], { type: t });
+    const copia = () => JSON.parse(JSON.stringify(mem.paquetes));
+    const find = (id) => mem.paquetes.find((p) => p.id === id);
+    return {
+      nativo: false,
+      listar: async () => copia(),
+      crear: async (nombre, autor) => { const id = "p" + Date.now(); mem.paquetes.push({ id, nombre, autor, version: 1, stickers: [] }); return { paquetes: copia(), id }; },
+      editar: async (id, nombre, autor) => { const p = find(id); Object.assign(p, { nombre, autor }); p.version++; return copia(); },
+      borrar: async (id) => { mem.paquetes = mem.paquetes.filter((p) => p.id !== id); return copia(); },
+      guardar: async (o) => {
+        const p = find(o.packId); if (p.stickers.length >= 30) throw new Error("El paquete ya tiene 30 stickers");
+        const id = "s" + Date.now();
+        mem.files.set(p.id + "/" + id + ".webp", b64blob(o.webp, "image/webp"));
+        if (o.ogg) mem.files.set(p.id + "/" + id + ".ogg", b64blob(o.ogg, "audio/ogg"));
+        if (o.tray && !mem.files.has(p.id + "/tray.png")) mem.files.set(p.id + "/tray.png", b64blob(o.tray, "image/png"));
+        p.stickers.push({ id, nombre: o.nombre, emojis: o.emojis, info: JSON.parse(o.info), sonido: !!o.ogg }); p.version++;
+        return { paquetes: copia(), id };
+      },
+      borrarSticker: async (packId, sid) => { const p = find(packId); p.stickers = p.stickers.filter((s) => s.id !== sid); p.version++; return copia(); },
+      mover: async (a, b, sid) => { const pa = find(a), pb = find(b); const s = pa.stickers.find((x) => x.id === sid); pa.stickers = pa.stickers.filter((x) => x !== s); pb.stickers.push(s); for (const e of [".webp", ".ogg"]) if (mem.files.has(a + "/" + sid + e)) mem.files.set(b + "/" + sid + e, mem.files.get(a + "/" + sid + e)); return copia(); },
+      tray: async (packId, png) => { mem.files.set(packId + "/tray.png", b64blob(png, "image/png")); find(packId).version++; return copia(); },
+      agregar: async () => ({ ok: false, error: "Solo en la app de Android" }),
+      estado: async () => false,
+      enviar: async () => { throw new Error("Enviar con sonido funciona en la app de Android"); },
+      url: (p, file) => { const k = p.id + "/" + file; const b = mem.files.get(k); if (!b) return ""; if (!mem.urls.has(k)) mem.urls.set(k, URL.createObjectURL(b)); return mem.urls.get(k); },
+    };
   })();
-  function blobToB64(blob) {
-    return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+
+  // ================================================================ navegación
+  const TITULOS = { vCrear: "Crear sticker", vSonidos: "Sonidos", vMis: "Mis stickers" };
+  function ver(id) {
+    document.querySelectorAll(".vista").forEach((v) => (v.hidden = v.id !== id));
+    document.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("on", b.dataset.v === id));
+    $("titulo").textContent = TITULOS[id];
+    $("barCrear").hidden = id !== "vCrear" || !S.visual;
+    if (id === "vMis") pintarPaquetes();
+    window.scrollTo(0, 0);
   }
-  function descargar(blob, nombre) {
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = nombre;
-    document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 3000);
+  document.querySelectorAll(".nav button").forEach((b) => b.addEventListener("click", () => ver(b.dataset.v)));
+  $("btnWa").addEventListener("click", async () => {
+    if (P) await P.abrirWhatsAppWeb(); else toast("La conexión con WhatsApp funciona en la app de Android");
+  });
+
+  // ================================================================ hoja inferior
+  function abrirHoja(...hijos) {
+    const h = $("hoja"); h.replaceChildren(...hijos.flat().filter(Boolean));
+    $("velo").hidden = false; h.hidden = false; h.scrollTop = 0;
   }
-  async function guardar(blob, nombre, mime) {
-    if (Nativo.P) { const r = await Nativo.P.guardar({ base64: await blobToB64(blob), nombre, mime }); return r.ruta; }
-    descargar(blob, nombre); return "Descargas/" + nombre;
+  function cerrarHoja() { $("velo").hidden = true; $("hoja").hidden = true; oido.pause(); }
+  $("velo").addEventListener("click", cerrarHoja);
+  function pedirTextos(titulo, campos, okTxt = "Guardar") {
+    return new Promise((res) => {
+      const ins = campos.map((c) => el("input", { type: "text", value: c.valor || "", placeholder: c.ph || "", maxlength: "120" }));
+      abrirHoja(el("h3", null, titulo),
+        campos.map((c, i) => [el("label", { class: "campo" }, c.label), ins[i]]),
+        el("button", { class: "btn", onclick: () => { cerrarHoja(); res(ins.map((x) => x.value.trim())); } }, okTxt),
+        el("button", { class: "btn-sec ancho", onclick: () => { cerrarHoja(); res(null); } }, "Cancelar"));
+      setTimeout(() => ins[0] && ins[0].focus(), 50);
+    });
   }
-  async function compartir(blob, nombre, mime, whatsapp = false) {
-    if (Nativo.P) return Nativo.P.compartir({ base64: await blobToB64(blob), nombre, mime, whatsapp });
-    const f = new File([blob], nombre, { type: mime });
-    if (navigator.canShare && navigator.canShare({ files: [f] })) return navigator.share({ files: [f] });
-    descargar(blob, nombre);
+  function confirmar(titulo, texto, okTxt = "Sí") {
+    return new Promise((res) => abrirHoja(el("h3", null, titulo), el("div", { class: "muted center" }, texto),
+      el("button", { class: "btn", onclick: () => { cerrarHoja(); res(true); } }, okTxt),
+      el("button", { class: "btn-sec ancho", onclick: () => { cerrarHoja(); res(false); } }, "Cancelar")));
+  }
+  const oido = new Audio();
+  function oir(url, btn) {
+    if (!url) return;
+    if (!oido.paused && oido.dataset.url === url) { oido.pause(); if (btn) btn.textContent = "▶"; return; }
+    oido.src = url; oido.dataset.url = url; oido.currentTime = 0;
+    oido.play().then(() => { if (btn) btn.textContent = "■"; }).catch(() => {});
+    oido.onended = oido.onpause = () => { if (btn) btn.textContent = btn.dataset.txt || "▶"; };
   }
 
-  // ================================================================ estado
+  // ================================================================ estado de creación
   const S = {
-    visual: null,            // { kind, file, url, width, height, duration, anim, hasAudio }
-    vStart: 0, vEnd: 0,
-    sound: null,             // { file, nombre, tipo, duration, peaks, peakMax, id }
-    aStart: 0, aEnd: 0,
-    musicVol: 100, origVol: 0, fadeOut: false,
-    framing: "recortar", bg: "#ffffff", fps: 24,
-    busy: false, abort: null, result: null,
+    visual: null, vStart: 0, vEnd: 0,
+    sound: null, aStart: 0, aEnd: 0,
+    original: false, musicVol: 100, origVol: 100, fadeOut: false,
+    L: { fill: "recortar", zoom: 1, x: 0, y: 0, text: "", textPos: "abajo" },
+    busy: false, abort: null, ultimoPack: null,
   };
   const D = () => {
     if (!S.visual) return 0;
@@ -66,21 +151,16 @@
     if (S.sound) return Math.max(0, S.aEnd - S.aStart);
     return S.visual.kind === "anim" ? Math.min(MAX, S.visual.duration) : 0;
   };
-  const listo = () => !!S.visual && D() >= 0.3 && (!!S.sound || (S.visual.kind === "video" && S.visual.hasAudio && S.origVol > 0));
+  const listo = () => !!S.visual && D() >= 0.3 && (!!S.sound || (S.visual.kind === "video" && S.visual.hasAudio && S.original));
 
-  // ================================================================ recortador táctil
+  // ================================================================ recortador táctil (tramo de video / audio)
   function makeTrim(host, { onChange, onScrub, waveform = false }) {
-    host.innerHTML = "";
-    const track = document.createElement("div"); track.className = "trim";
-    const cv = document.createElement("canvas");
-    const sel = document.createElement("div"); sel.className = "sel";
-    const ph = document.createElement("div"); ph.className = "ph";
-    const hs = document.createElement("div"); hs.className = "h";
-    const he = document.createElement("div"); he.className = "h";
+    host.replaceChildren();
+    const track = el("div", { class: "trim" }), cv = el("canvas"), sel = el("div", { class: "sel" }), ph = el("div", { class: "ph" });
+    const hs = el("div", { class: "h" }), he = el("div", { class: "h" });
     track.append(cv, sel, ph, hs, he);
-    const times = document.createElement("div"); times.className = "trim-times";
-    const t0 = document.createElement("span"), t1 = document.createElement("span"); times.append(t0, t1);
-    host.append(track, times);
+    const t0 = el("span"), t1 = el("span");
+    host.append(track, el("div", { class: "trim-times" }, t0, t1));
     const T = { dur: 0, start: 0, end: 0, maxLen: MAX, minLen: 0.3, fixed: 0, peaks: null, peakMax: 1, playhead: 0 };
     const px = (t) => (T.dur ? (t / T.dur) * 100 : 0) + "%";
     function layout() {
@@ -95,18 +175,13 @@
       cv.width = Math.max(1, r.width * dpr); cv.height = Math.max(1, r.height * dpr);
       const c = cv.getContext("2d"); c.clearRect(0, 0, cv.width, cv.height);
       if (!waveform || !T.peaks) return;
-      c.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--muted") || "#888";
+      c.fillStyle = "#8696a0";
       const n = T.peaks.length, w = cv.width / n, mid = cv.height / 2, k = (cv.height * 0.45) / (T.peakMax || 1);
       for (let i = 0; i < n; i++) { const hh = Math.max(1, T.peaks[i] * k); c.fillRect(i * w, mid - hh, Math.max(1, w - 0.5), hh * 2); }
     }
     const clamp = () => {
-      if (T.fixed) {
-        const L = Math.min(T.fixed, T.dur);
-        T.start = Math.max(0, Math.min(T.start, T.dur - L)); T.end = T.start + L;
-      } else {
-        T.start = Math.max(0, Math.min(T.start, T.dur - T.minLen));
-        T.end = Math.max(T.start + Math.min(T.minLen, T.dur), Math.min(T.end, T.dur, T.start + T.maxLen));
-      }
+      if (T.fixed) { const L = Math.min(T.fixed, T.dur); T.start = Math.max(0, Math.min(T.start, T.dur - L)); T.end = T.start + L; }
+      else { T.start = Math.max(0, Math.min(T.start, T.dur - T.minLen)); T.end = Math.max(T.start + Math.min(T.minLen, T.dur), Math.min(T.end, T.dur, T.start + T.maxLen)); }
     };
     let drag = null;
     const tAt = (e) => { const r = track.getBoundingClientRect(); return Math.max(0, Math.min(T.dur, ((e.clientX - r.left) / r.width) * T.dur)); };
@@ -119,8 +194,7 @@
       else if (t >= T.start && t <= T.end) drag = { k: "w", off: t - T.start };
       else if (T.fixed) { T.start = t - (T.end - T.start) / 2; clamp(); drag = { k: "w", off: t - T.start }; changed("s"); }
       else drag = { k: "p" };
-      track.setPointerCapture(e.pointerId);
-      move(e);
+      track.setPointerCapture(e.pointerId); move(e);
     });
     function move(e) {
       if (!drag) return;
@@ -131,67 +205,130 @@
       else { T.playhead = t; layout(); onScrub && onScrub(t); }
     }
     track.addEventListener("pointermove", move);
-    const up = () => { if (drag && drag.k !== "p") onChange && onChange("fin"); drag = null; };
+    const up = () => { drag = null; };
     track.addEventListener("pointerup", up); track.addEventListener("pointercancel", up);
-    function changed(which) { T.playhead = which === "e" ? T.end : T.start; layout(); onChange && onChange(which); }
-    window.addEventListener("resize", () => { draw(); });
+    function changed(w) { T.playhead = w === "e" ? T.end : T.start; layout(); onChange && onChange(w); }
+    window.addEventListener("resize", draw);
     return {
       set(dur, o = {}) { Object.assign(T, { dur, start: 0, end: 0, fixed: 0, maxLen: MAX, peaks: null, peakMax: 1 }, o); clamp(); T.playhead = T.start; layout(); requestAnimationFrame(draw); },
       setFixed(L) { T.fixed = L; clamp(); layout(); },
-      setPlayhead(t) { T.playhead = t; layout(); },
-      get start() { return T.start; }, get end() { return T.end; }, get dur() { return T.dur; },
+      get start() { return T.start; }, get end() { return T.end; },
     };
   }
 
-  // ================================================================ 1. visual
-  const vPrev = $("vPrev"), iPrev = $("iPrev");
-  const vTrim = makeTrim($("vTrim"), {
-    onChange: (w) => {
-      S.vStart = vTrim.start; S.vEnd = vTrim.end;
-      const t = w === "e" ? S.vEnd : S.vStart;
-      try { vPrev.pause(); vPrev.currentTime = t; } catch (e) { /* nada */ }
-      if (S.sound) { aTrim.setFixed(Math.min(D(), S.sound.duration)); syncA(); }
-      refresh();
-    },
-    onScrub: (t) => { try { vPrev.currentTime = t; } catch (e) { /* nada */ } },
-  });
-  $("inVisual").addEventListener("change", async (ev) => {
-    const f = ev.target.files && ev.target.files[0]; ev.target.value = "";
+  // ================================================================ 1. visual + lienzo
+  const vid = $("vidVivo"), cv = $("lienzo"), cx = cv.getContext("2d");
+  let fuente = null; // { draw(t) -> CanvasImageSource }
+  async function elegirVisual(f) {
     if (!f) return;
-    $("visualInfo").textContent = "Leyendo " + f.name + "…";
     try {
       const m = await Motor.probeVisual(f);
       if (S.visual && S.visual.url) URL.revokeObjectURL(S.visual.url);
+      if (fuente && fuente.close) fuente.close();
       S.visual = { ...m, file: f, url: URL.createObjectURL(f), hasAudio: false };
-      S.result = null; $("resultado").hidden = true;
-      $("visualPrev").hidden = false;
+      S.L = { ...S.L, zoom: 1, x: 0, y: 0 }; $("zoom").value = 100;
       if (m.kind === "video") {
-        iPrev.hidden = true; vPrev.hidden = false; vPrev.src = S.visual.url; vPrev.muted = true;
-        $("vTrimWrap").hidden = false;
+        vid.src = S.visual.url; vid.muted = true;
+        await new Promise((r) => { vid.onloadeddata = r; setTimeout(r, 4000); });
+        fuente = { img: () => vid, w: () => vid.videoWidth, h: () => vid.videoHeight };
+        $("recorteWrap").hidden = false;
         vTrim.set(m.duration, { start: 0, end: Math.min(m.duration, 8) });
         S.vStart = vTrim.start; S.vEnd = vTrim.end;
-        $("visualInfo").textContent = `Video · ${fmtS(m.duration)} · ${m.width}×${m.height}. Arrastra las asas verdes para elegir hasta 10 s.`;
-        Motor.hasAudioTrack(f).then((has) => { S.visual.hasAudio = has; if (has && !S.sound) S.origVol = 100; syncMix(); refresh(); });
+        try { vid.currentTime = S.vStart; } catch (e) { /* nada */ }
+        Motor.hasAudioTrack(f).then((has) => { S.visual.hasAudio = has; if (has && !S.sound) S.original = true; sync(); });
+      } else if (m.kind === "anim") {
+        vid.removeAttribute("src");
+        fuente = await fuenteAnimada(f, m.anim);
+        $("recorteWrap").hidden = true;
       } else {
-        vPrev.hidden = true; vPrev.removeAttribute("src"); iPrev.hidden = false; iPrev.src = S.visual.url;
-        $("vTrimWrap").hidden = true;
-        $("visualInfo").textContent = m.kind === "anim" ? `GIF animado · ${fmtS(m.duration)} · ${m.width}×${m.height}. Se repite mientras dure el sonido.` : `Foto · ${m.width}×${m.height}. El sticker dura lo que dure el sonido.`;
+        vid.removeAttribute("src");
+        const bmp = await createImageBitmap(f);
+        fuente = { img: () => bmp, w: () => bmp.width, h: () => bmp.height, close: () => bmp.close() };
+        $("recorteWrap").hidden = true;
       }
-      if (S.sound) setAudioWindow();
+      $("vacio").hidden = true; $("editor").hidden = false; $("barCrear").hidden = false;
+      $("guiaLienzo").style.opacity = ".85"; setTimeout(() => ($("guiaLienzo").style.opacity = "0"), 3500);
+      if (S.sound) ventanaAudio();
       App.log("visual", { tipo: m.kind, dur: m.duration, w: m.width, h: m.height, bytes: f.size });
     } catch (e) {
       App.log("visual-error", String(e.message || e));
-      $("visualInfo").textContent = "No se pudo leer: " + (e.message || e);
-      S.visual = null; $("visualPrev").hidden = true; $("vTrimWrap").hidden = true;
+      toast("No se pudo leer: " + (e.message || e), 4000);
     }
-    syncMix(); refresh();
+    sync();
+  }
+  async function fuenteAnimada(file, info) {
+    const dec = new ImageDecoder({ data: await file.arrayBuffer(), type: file.type || "image/gif" });
+    await dec.completed;
+    const n = Math.min(info.frames, 300), bmps = [], ends = [];
+    let acc = 0;
+    for (let i = 0; i < n; i++) { const { image } = await dec.decode({ frameIndex: i }); bmps.push(await createImageBitmap(image)); image.close(); acc += info.durs[i] || 100; ends.push(acc); }
+    dec.close();
+    let cur = bmps[0];
+    return {
+      img: () => { const t = performance.now() % acc; let k = 0; while (k < ends.length - 1 && ends[k] <= t) k++; cur = bmps[k]; return cur; },
+      w: () => cur.width, h: () => cur.height, close: () => bmps.forEach((b) => b.close()),
+    };
+  }
+  $("inVisual").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; elegirVisual(f); });
+  $("inCambiar").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; elegirVisual(f); });
+
+  // dibujo continuo del lienzo
+  function pintar() {
+    requestAnimationFrame(pintar);
+    if (!fuente || $("vCrear").hidden || document.hidden) return;
+    const src = fuente.img();
+    if (!src || !fuente.w()) return;
+    try { WAAS.drawFrame(cx, src, S.L, 512); } catch (e) { /* cuadro no listo */ }
+  }
+  requestAnimationFrame(pintar);
+
+  // gestos: arrastrar = mover, pellizcar = zoom
+  const ptrs = new Map();
+  let gesto = null;
+  cv.addEventListener("pointerdown", (e) => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); gesto = null; });
+  cv.addEventListener("pointermove", (e) => {
+    if (!ptrs.has(e.pointerId)) return;
+    const prev = ptrs.get(e.pointerId), r = cv.getBoundingClientRect();
+    if (ptrs.size === 1) {
+      S.L.x += (e.clientX - prev.x) / r.width; S.L.y += (e.clientY - prev.y) / r.height;
+    } else if (ptrs.size === 2) {
+      const [a, b] = [...ptrs.entries()].map(([id, p]) => (id === e.pointerId ? { x: e.clientX, y: e.clientY } : p));
+      const [a0, b0] = [...ptrs.values()];
+      const d1 = Math.hypot(a.x - b.x, a.y - b.y), d0 = Math.hypot(a0.x - b0.x, a0.y - b0.y);
+      if (d0 > 10) { S.L.zoom = Math.max(0.5, Math.min(3, S.L.zoom * (d1 / d0))); $("zoom").value = Math.round(S.L.zoom * 100); }
+    }
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    S.L.x = Math.max(-1, Math.min(1, S.L.x)); S.L.y = Math.max(-1, Math.min(1, S.L.y));
+  });
+  const soltar = (e) => ptrs.delete(e.pointerId);
+  cv.addEventListener("pointerup", soltar); cv.addEventListener("pointercancel", soltar);
+  cv.addEventListener("wheel", (e) => { e.preventDefault(); S.L.zoom = Math.max(0.5, Math.min(3, S.L.zoom * (e.deltaY < 0 ? 1.08 : 0.92))); $("zoom").value = Math.round(S.L.zoom * 100); }, { passive: false });
+  $("zoom").addEventListener("input", (e) => { S.L.zoom = +e.target.value / 100; });
+  $("btnCentrar").addEventListener("click", () => { S.L.zoom = 1; S.L.x = 0; S.L.y = 0; $("zoom").value = 100; });
+  function seg(id, fn) {
+    document.querySelectorAll("#" + id + " button").forEach((b) => b.addEventListener("click", () => {
+      document.querySelectorAll("#" + id + " button").forEach((x) => x.classList.toggle("on", x === b)); fn(b.dataset.v);
+    }));
+  }
+  seg("segFill", (v) => { S.L.fill = v; });
+  seg("segTexto", (v) => { S.L.textPos = v; });
+  $("texto").addEventListener("input", (e) => { S.L.text = e.target.value; });
+
+  const vTrim = makeTrim($("vTrim"), {
+    onChange: (w) => {
+      S.vStart = vTrim.start; S.vEnd = vTrim.end;
+      try { vid.pause(); vid.currentTime = w === "e" ? S.vEnd : S.vStart; } catch (e) { /* nada */ }
+      if (S.sound) { aTrim.setFixed(Math.min(D(), S.sound.duration)); syncA(); }
+      sync();
+    },
+    onScrub: (t) => { try { vid.currentTime = t; } catch (e) { /* nada */ } },
   });
 
   // ================================================================ 2. sonido
-  const aTrim = makeTrim($("aTrim"), { waveform: true, onChange: () => { syncA(); refresh(); }, onScrub: (t) => { aud.currentTime = t; } });
   const aud = new Audio(); aud.preload = "auto";
-  function syncA() { S.aStart = aTrim.start; S.aEnd = aTrim.end; $("aTrimLbl").textContent = fmtS(S.aEnd - S.aStart); }
-  function setAudioWindow() {
+  const aTrim = makeTrim($("aTrim"), { waveform: true, onChange: () => { syncA(); sync(); }, onScrub: (t) => { aud.currentTime = t; } });
+  function syncA() { S.aStart = aTrim.start; S.aEnd = aTrim.end; }
+  function ventanaAudio() {
     const s = S.sound; if (!s) return;
     if (S.visual && S.visual.kind === "video") {
       aTrim.set(s.duration, { fixed: Math.min(D() || MAX, s.duration), peaks: s.peaks, peakMax: s.peakMax });
@@ -202,101 +339,29 @@
     }
     syncA();
   }
-  async function setSound(file, tipo, nombre, id = null) {
+  async function ponerSonido(file, tipo, nombre, extra = {}) {
     try {
       const a = await Motor.probeAudio(file);
       if (a.duration < 0.1) throw new Error("El audio es demasiado corto");
-      S.sound = { file, tipo, nombre, id, duration: a.duration, peaks: a.peaks, peakMax: a.peakMax };
-      if (S.visual && S.visual.kind === "video" && S.origVol === 100 && tipo !== "grabacion") S.origVol = 0;
-      $("sonidoSel").hidden = false; $("sonidoNombre").textContent = nombre + " · " + fmtS(a.duration);
+      S.sound = { file, tipo, nombre, duration: a.duration, peaks: a.peaks, peakMax: a.peakMax, ...extra };
+      if (S.visual && S.visual.kind === "video" && tipo !== "grabacion") S.original = false;
       if (aud.src) URL.revokeObjectURL(aud.src);
       aud.src = URL.createObjectURL(file);
-      setAudioWindow();
-      S.result = null; $("resultado").hidden = true;
-      App.log("sonido", { tipo, nombre, dur: a.duration, bytes: file.size });
-    } catch (e) {
-      App.log("sonido-error", String(e.message || e));
-      alert("No se pudo usar ese audio: " + (e.message || e));
-    }
-    marcarLista(); syncMix(); refresh();
+      ventanaAudio();
+      App.log("sonido", { tipo, nombre, dur: a.duration });
+    } catch (e) { toast("No se pudo usar ese audio: " + (e.message || e), 4000); }
+    marcarLista(); sync();
   }
-  $("btnQuitarSonido").addEventListener("click", () => {
-    S.sound = null; aud.pause(); $("sonidoSel").hidden = true;
-    if (S.visual && S.visual.kind === "video" && S.visual.hasAudio) S.origVol = 100;
-    marcarLista(); syncMix(); refresh();
+  $("btnQuitarSonido").addEventListener("click", () => { S.sound = null; aud.pause(); if (S.visual && S.visual.hasAudio) S.original = true; marcarLista(); sync(); });
+  $("btnOirSonido").addEventListener("click", () => {
+    if (!aud.paused) { aud.pause(); return; }
+    aud.currentTime = S.aStart; aud.volume = 1; aud.play().catch(() => {});
+    const fin = S.aEnd; const tick = () => { if (aud.paused) return; if (aud.currentTime >= fin) { aud.pause(); return; } requestAnimationFrame(tick); }; tick();
   });
+  aud.onplay = () => ($("btnOirSonido").textContent = "■"); aud.onpause = () => ($("btnOirSonido").textContent = "▶");
+  $("btnIrBiblioteca").addEventListener("click", () => ver("vSonidos"));
+  $("inAudio").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) ponerSonido(f, "archivo", "📁 " + f.name); });
 
-  // pestañas
-  document.querySelectorAll("#tabsSonido button").forEach((b) => b.addEventListener("click", () => {
-    document.querySelectorAll("#tabsSonido button").forEach((x) => x.classList.toggle("on", x === b));
-    document.querySelectorAll("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== b.dataset.t; });
-  }));
-
-  // biblioteca
-  let catSel = "todos", playing = null;
-  const prevAudio = new Audio();
-  function renderCats() {
-    const box = $("cats"); box.innerHTML = "";
-    const all = [{ id: "todos", nombre: "Todos (" + Biblioteca.lista.length + ")" }].concat(Biblioteca.categorias);
-    for (const c of all) {
-      const b = document.createElement("button"); b.textContent = c.nombre; b.className = c.id === catSel ? "on" : "";
-      b.onclick = () => { catSel = c.id; renderCats(); renderLista(); }; box.append(b);
-    }
-  }
-  function renderLista() {
-    const q = norm($("buscar").value.trim()), box = $("lista"); box.innerHTML = "";
-    let n = 0;
-    for (const cat of Biblioteca.categorias) {
-      if (catSel !== "todos" && catSel !== cat.id) continue;
-      const items = Biblioteca.lista.filter((s) => s.cat === cat.id && (!q || norm(s.nombre + " " + s.nota + " " + cat.nombre).includes(q)));
-      if (!items.length) continue;
-      const g = document.createElement("div"); g.className = "grupo"; g.textContent = cat.nombre; box.append(g);
-      for (const s of items) {
-        n++;
-        const row = document.createElement("div"); row.className = "item"; row.dataset.id = s.id;
-        const em = document.createElement("span"); em.className = "em"; em.textContent = s.emoji;
-        const tx = document.createElement("div"); tx.className = "tx";
-        const b = document.createElement("b"); b.textContent = s.nombre;
-        const sm = document.createElement("small"); sm.textContent = fmtS(s.dur) + (s.nota ? " · " + s.nota : "");
-        tx.append(b, sm);
-        const pl = document.createElement("button"); pl.className = "play"; pl.textContent = "▶"; pl.title = "Escuchar";
-        pl.onclick = (e) => { e.stopPropagation(); escuchar(s, pl); };
-        const us = document.createElement("button"); us.className = "usar"; us.textContent = "Usar";
-        us.onclick = (e) => { e.stopPropagation(); usarBiblioteca(s); };
-        row.onclick = () => escuchar(s, pl);
-        row.append(em, tx, pl, us); box.append(row);
-      }
-    }
-    if (!n) { const d = document.createElement("div"); d.className = "item muted"; d.textContent = "No hay sonidos con ese nombre."; box.append(d); }
-    marcarLista();
-  }
-  function marcarLista() { document.querySelectorAll("#lista .item").forEach((r) => r.classList.toggle("on", !!S.sound && S.sound.id === r.dataset.id)); }
-  async function escuchar(s, btn) {
-    if (playing === s.id && !prevAudio.paused) { prevAudio.pause(); btn.textContent = "▶"; playing = null; return; }
-    document.querySelectorAll("#lista .play").forEach((x) => (x.textContent = "▶"));
-    btn.textContent = "…";
-    try {
-      const f = await Biblioteca.render(s.id);
-      if (prevAudio.src) URL.revokeObjectURL(prevAudio.src);
-      prevAudio.src = URL.createObjectURL(f); playing = s.id;
-      await prevAudio.play(); btn.textContent = "■";
-      prevAudio.onended = () => { btn.textContent = "▶"; playing = null; };
-    } catch (e) { btn.textContent = "▶"; App.log("escuchar-error", String(e.message || e)); }
-  }
-  async function usarBiblioteca(s) {
-    prevAudio.pause();
-    const f = await Biblioteca.render(s.id);
-    await setSound(f, "biblioteca", s.emoji + " " + s.nombre, s.id);
-  }
-  $("buscar").addEventListener("input", renderLista);
-
-  // mi música
-  $("inAudio").addEventListener("change", (ev) => {
-    const f = ev.target.files && ev.target.files[0]; ev.target.value = "";
-    if (f) setSound(f, "archivo", "📁 " + f.name);
-  });
-
-  // grabar
   let rec = null;
   $("btnRec").addEventListener("click", async () => {
     const btn = $("btnRec");
@@ -307,201 +372,302 @@
       const r = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
       const chunks = []; r.ondataavailable = (e) => e.data.size && chunks.push(e.data);
       const t0 = performance.now();
-      const timer = setInterval(() => { const s = (performance.now() - t0) / 1000; btn.textContent = "■ Detener · " + nf1.format(s) + " s"; if (s >= MAX && r.state === "recording") r.stop(); }, 150);
+      const timer = setInterval(() => { const s = (performance.now() - t0) / 1000; btn.textContent = "■ " + fmtS(s); if (s >= MAX && r.state === "recording") r.stop(); }, 150);
       r.onstop = async () => {
-        clearInterval(timer); stream.getTracks().forEach((t) => t.stop()); rec = null;
-        btn.classList.remove("on"); btn.textContent = "● Grabar de nuevo";
+        clearInterval(timer); stream.getTracks().forEach((t) => t.stop()); rec = null; btn.textContent = "🎙️ Grabar";
         const type = (r.mimeType || "audio/webm").split(";")[0];
         const file = new File([new Blob(chunks, { type })], "grabacion." + (type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm"), { type });
-        $("recInfo").textContent = "Grabación lista.";
-        await setSound(file, "grabacion", "🎙️ Mi grabación");
+        $("recInfo").textContent = "";
+        await ponerSonido(file, "grabacion", "🎙️ Mi grabación", { emoji: "🎙️" });
       };
-      r.start(200); rec = r; btn.classList.add("on");
-      $("recInfo").textContent = "Grabando… habla ahora.";
+      r.start(200); rec = r; $("recInfo").textContent = "Grabando… habla ahora (máx. 10 s).";
     } catch (e) {
-      App.log("grabar-error", String(e.message || e));
-      $("recInfo").textContent = e && e.name === "NotAllowedError" ? "Sin permiso de micrófono. Actívalo en Ajustes › Apps › Stickers con Sonido › Permisos." : "No se pudo grabar: " + (e.message || e);
+      $("recInfo").textContent = e && e.name === "NotAllowedError" ? "Sin permiso de micrófono: actívalo en Ajustes › Apps › Stickers con Sonido › Permisos." : "No se pudo grabar: " + (e.message || e);
     }
   });
 
-  // mezcla
-  function syncMix() {
-    const isVid = S.visual && S.visual.kind === "video" && S.visual.hasAudio;
-    $("mezcla").hidden = !(S.sound || isVid);
-    $("rowMusica").hidden = !S.sound;
-    $("rowOriginal").hidden = !isVid;
-    $("volMusica").value = S.musicVol; $("volMusicaV").textContent = S.musicVol + " %";
-    $("volOriginal").value = S.origVol; $("volOriginalV").textContent = S.origVol + " %";
-    $("btnPrevia").hidden = !(S.visual && (S.sound || isVid));
-  }
-  $("volMusica").addEventListener("input", (e) => { S.musicVol = +e.target.value; syncMix(); });
-  $("volOriginal").addEventListener("input", (e) => { S.origVol = +e.target.value; syncMix(); refresh(); });
+  $("chkOriginal").addEventListener("change", (e) => { S.original = e.target.checked; sync(); });
+  $("volMusica").addEventListener("input", (e) => { S.musicVol = +e.target.value; $("volMusicaV").textContent = S.musicVol + " %"; });
+  $("volOriginal").addEventListener("input", (e) => { S.origVol = +e.target.value; $("volOriginalV").textContent = S.origVol + " %"; });
   $("fadeOut").addEventListener("change", (e) => { S.fadeOut = e.target.checked; });
 
-  // vista previa aproximada (sin codificar)
-  let prevTimer = 0;
-  function pararPrevia() { clearTimeout(prevTimer); try { vPrev.pause(); } catch (e) { /* nada */ } aud.pause(); $("btnPrevia").textContent = "▶ Vista previa"; }
-  $("btnPrevia").addEventListener("click", async () => {
-    if ($("btnPrevia").textContent.startsWith("■")) return pararPrevia();
-    const d = D(); if (!d) return;
-    $("btnPrevia").textContent = "■ Detener";
-    if (S.visual.kind === "video") {
-      vPrev.currentTime = S.vStart; vPrev.muted = !(S.origVol > 0); vPrev.volume = Math.min(1, S.origVol / 100);
-      vPrev.play().catch(() => {});
-    }
-    if (S.sound) { aud.currentTime = S.aStart; aud.volume = Math.min(1, S.musicVol / 100); aud.play().catch(() => {}); }
-    prevTimer = setTimeout(pararPrevia, d * 1000);
-  });
-
-  // ================================================================ 3. formato
-  function seg(id, key, cast = (x) => x) {
-    document.querySelectorAll("#" + id + " button").forEach((b) => b.addEventListener("click", () => {
-      document.querySelectorAll("#" + id + " button").forEach((x) => x.classList.toggle("on", x === b));
-      S[key] = cast(b.dataset.v); $("rowFondo").hidden = S.framing !== "ajustar"; refresh();
-    }));
-  }
-  seg("segEncuadre", "framing"); seg("segFps", "fps", Number);
-  document.querySelectorAll("#colores button").forEach((b) => b.addEventListener("click", () => {
-    document.querySelectorAll("#colores button").forEach((x) => x.classList.toggle("on", x === b)); S.bg = b.dataset.c;
-  }));
-
-  // ================================================================ 4. crear
-  function refresh() {
-    $("secSonido").classList.toggle("off", !S.visual || S.busy);
-    const ok = listo();
-    $("secFormato").classList.toggle("off", !ok || S.busy);
-    $("secCrear").classList.toggle("off", !ok && !S.result);
-    $("btnCrear").disabled = !ok || S.busy;
-    $("btnEnviar").disabled = !ok || S.busy;
-    $("vTrimLbl").textContent = S.visual && S.visual.kind === "video" ? fmtS(D()) : "";
-    if (S.visual) {
-      const partes = [S.visual.kind === "video" ? "Video " + fmtS(D()) : S.visual.kind === "anim" ? "GIF" : "Foto"];
+  function sync() {
+    const v = S.visual, isVid = v && v.kind === "video";
+    $("sonidoSel").hidden = !S.sound;
+    $("aTrimWrap").hidden = !S.sound;
+    if (S.sound) { $("sonidoNombre").textContent = S.sound.nombre; $("sonidoInfo").textContent = fmtS(S.sound.duration) + " · suena " + fmtS(S.aEnd - S.aStart); }
+    $("rowOriginal").hidden = !(isVid && v.hasAudio);
+    $("chkOriginal").checked = !!S.original;
+    $("mezcla").hidden = !(S.sound && isVid && v.hasAudio && S.original);
+    $("rowVolSonido").hidden = !S.sound; $("rowVolOriginal").hidden = !(isVid && S.original);
+    if (isVid) $("lblRecorte").textContent = `Recorte: ${fmtS(S.vStart)} → ${fmtS(S.vEnd)} (${fmtS(D())}, máx. 10 s)`;
+    $("btnCrear").disabled = !listo() || S.busy;
+    if (v) {
+      const partes = [v.kind === "video" ? "Video" : v.kind === "anim" ? "GIF" : "Foto", "512 × 512", fmtS(D())];
       if (S.sound) partes.push(S.sound.nombre);
-      if (S.visual.kind === "video" && S.visual.hasAudio && S.origVol > 0) partes.push("audio original " + S.origVol + " %");
-      partes.push(S.framing === "original" ? "proporción original" : "512×512", S.fps + " fps", "dura " + fmtS(D()));
+      else if (isVid && S.original) partes.push("audio original");
+      else partes.push("⚠️ elige un sonido");
       $("resumen").textContent = partes.join(" · ");
     }
   }
-  $("btnCrear").addEventListener("click", async () => {
-    if (!listo() || S.busy) return;
-    pararPrevia(); prevAudio.pause();
-    S.busy = true; S.abort = new AbortController(); refresh();
-    $("progreso").hidden = false; $("error").hidden = true; $("resultado").hidden = true;
-    const prog = (txt, f) => { $("progTxt").textContent = txt; $("barra").style.width = Math.round(f * 100) + "%"; };
-    const v = S.visual;
-    const job = {
-      visual: { kind: v.kind, file: v.file, width: v.width, height: v.height, anim: v.anim, start: v.kind === "video" ? S.vStart : 0 },
-      dur: D(), fps: S.fps, framing: S.framing, bg: S.bg,
-      music: S.sound ? { file: S.sound.file, start: S.aStart, gain: S.musicVol / 100 } : null,
-      original: v.kind === "video" && v.hasAudio && S.origVol > 0 ? { gain: S.origVol / 100 } : null,
-      fadeOutMs: S.fadeOut ? 600 : 0,
-    };
-    try {
-      const r = await Motor.crear(job, { onProgress: prog, signal: S.abort.signal });
-      S.result = r;
-      const vid = $("resVideo");
-      if (vid.src) URL.revokeObjectURL(vid.src);
-      vid.src = URL.createObjectURL(r.blob);
-      $("resInfo").textContent = `${r.ext.toUpperCase()} · ${r.w}×${r.h} · ${fmtS(r.dur)} · ${fmtB(r.blob.size)}` + (r.silent ? " · ⚠️ el sonido quedó en silencio" : "");
-      $("resultado").hidden = false;
-      setTimeout(() => $("resultado").scrollIntoView({ behavior: "smooth", block: "start" }), 50);
-    } catch (e) {
-      if (e && e.name === "AbortError") prog("Cancelado", 0);
-      else { App.log("crear-error", String(e && (e.stack || e.message) || e)); $("error").hidden = false; $("error").textContent = "No se pudo crear: " + (e.message || e); }
-    } finally {
-      S.busy = false; S.abort = null; $("progreso").hidden = true; refresh();
-    }
+
+  // vista previa: video (o lienzo) + sonido a la vez
+  let previaT = 0;
+  function pararPrevia() { clearTimeout(previaT); vid.pause(); aud.pause(); $("btnPrevia").textContent = "▶ Vista previa"; }
+  $("btnPrevia").addEventListener("click", () => {
+    if ($("btnPrevia").textContent.startsWith("■")) return pararPrevia();
+    const d = D(); if (!d) return toast("Elige un sonido primero");
+    $("btnPrevia").textContent = "■ Detener";
+    if (S.visual.kind === "video") { vid.currentTime = S.vStart; vid.muted = !S.original; vid.volume = Math.min(1, S.origVol / 100); vid.play().catch(() => {}); }
+    if (S.sound) { aud.currentTime = S.aStart; aud.volume = Math.min(1, S.musicVol / 100); aud.play().catch(() => {}); }
+    previaT = setTimeout(() => { pararPrevia(); if (S.visual.kind === "video") vid.currentTime = S.vStart; }, d * 1000);
   });
+
+  // ================================================================ 3. crear
+  $("btnCrear").addEventListener("click", crear);
   $("btnCancelar").addEventListener("click", () => S.abort && S.abort.abort());
-
-  const stamp = () => { const d = new Date(), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
-  async function conBoton(btn, fn) {
-    const txt = btn.textContent; btn.disabled = true;
-    try { await fn(); } catch (e) { App.log("accion-error", String(e.message || e)); alert(e.message || e); } finally { btn.disabled = false; btn.textContent = txt; }
-  }
-  $("btnGuardar").addEventListener("click", () => conBoton($("btnGuardar"), async () => {
-    const r = S.result; if (!r) return;
-    const ruta = await guardar(r.blob, `sticker-sonido-${stamp()}.${r.ext}`, r.blob.type || "video/mp4");
-    $("btnGuardar").textContent = "✅ Guardado"; App.log("guardado", ruta);
-    setTimeout(() => ($("btnGuardar").textContent = "💾 Guardar en la galería"), 2500);
-    alert("Guardado en " + ruta + ".\nAhora ábrelo desde WhatsApp › Stickers › Crear.");
-  }));
-  $("btnCompartir").addEventListener("click", () => conBoton($("btnCompartir"), async () => {
-    const r = S.result; if (!r) return;
-    await compartir(r.blob, `sticker-sonido-${stamp()}.${r.ext}`, r.blob.type || "video/mp4");
-  }));
-  $("btnAudio").addEventListener("click", () => conBoton($("btnAudio"), async () => {
-    const r = S.result; if (!r) return;
-    const a = await Motor.encodeAudioFile(r.pcm);
-    const ruta = await guardar(a.blob, `sonido-sticker-${stamp()}.${a.ext}`, a.mime);
-    alert("Audio guardado en " + ruta + ".\nEn WhatsApp puedes usarlo con «Importar audio».");
-  }));
-  $("btnWhatsApp").addEventListener("click", () => conBoton($("btnWhatsApp"), async () => {
-    if (Nativo.P) await Nativo.P.abrirWhatsApp(); else window.open("https://web.whatsapp.com", "_blank");
-  }));
-
-  // Atajo sin WhatsApp Web: guarda el video y abre WhatsApp en un solo toque.
-  $("btnRapido").addEventListener("click", () => conBoton($("btnRapido"), async () => {
-    const r = S.result; if (!r) return;
-    const ruta = await guardar(r.blob, `sticker-sonido-${stamp()}.${r.ext}`, r.blob.type || "video/mp4");
-    App.log("guardado", ruta);
-    if (Nativo.P) await Nativo.P.abrirWhatsApp(); else window.open("https://web.whatsapp.com", "_blank");
-  }));
-
-  // ================================================================ envío como sticker con sonido (WhatsApp Web integrado)
-  $("btnDirecto").addEventListener("click", () => conBoton($("btnDirecto"), async () => {
-    if (Nativo.P) await Nativo.P.abrirWhatsAppWeb(); else alert("Esto funciona en la app de Android. En la computadora usa la extensión de Chrome.");
-  }));
-  $("btnEnviar").addEventListener("click", async () => {
+  function progreso(txt, f) { $("progreso").hidden = false; $("progTxt").textContent = txt; if (f != null) $("barra").style.width = Math.round(f * 100) + "%"; }
+  async function crear() {
     if (!listo() || S.busy) return;
-    pararPrevia(); prevAudio.pause();
-    S.busy = true; S.abort = new AbortController(); refresh();
-    $("progreso").hidden = false; $("error").hidden = true;
-    const prog = (txt, f) => { $("progTxt").textContent = txt; if (f != null) $("barra").style.width = Math.round(f * 100) + "%"; };
+    pararPrevia(); oido.pause();
+    S.busy = true; S.abort = new AbortController(); sync();
     const v = S.visual;
+    // Android tiene pocos decodificadores de video: se suelta el de la vista previa mientras se convierte.
+    const srcPrevio = v.kind === "video" ? vid.src : null;
+    if (srcPrevio) { vid.removeAttribute("src"); vid.load(); }
     try {
-      prog("Mezclando el sonido…", 0.02);
-      const job = {
+      progreso("Mezclando el sonido…", 0.02);
+      const mez = await Motor.mezclarWav({
         visual: { kind: v.kind, file: v.file, start: v.kind === "video" ? S.vStart : 0 }, dur: D(),
         music: S.sound ? { file: S.sound.file, start: S.aStart, gain: S.musicVol / 100 } : null,
-        original: v.kind === "video" && v.hasAudio && S.origVol > 0 ? { gain: S.origVol / 100 } : null,
+        original: v.kind === "video" && v.hasAudio && S.original ? { gain: S.origVol / 100 } : null,
         fadeOutMs: S.fadeOut ? 600 : 0,
-      };
-      const mez = await Motor.mezclarWav(job);
+      });
       if (mez.silent) throw new Error("El sonido quedó en silencio: sube el volumen o elige otro sonido.");
       const visual = v.kind === "video" ? { kind: "video", file: v.file, start: S.vStart, dur: mez.dur }
         : v.kind === "anim" ? { kind: "gif", file: v.file, start: 0, dur: Math.min(MAX, v.duration || mez.dur) }
         : { kind: "image", file: v.file };
+      WAAS.config = { pack: true };
       const r = await WAAS.convert({
-        visual, audio: { file: mez.file, start: 0, dur: mez.dur }, fit: "repetir",
-        mode: S.framing === "recortar" ? "recortar" : "ajustar",
-        onProgress: (t, f) => prog(t, f == null ? null : 0.1 + 0.85 * f), signal: S.abort.signal,
+        visual, audio: { file: mez.file, start: 0, dur: mez.dur }, fit: "repetir", mode: { ...S.L },
+        onProgress: (t, f) => progreso(t, f == null ? null : 0.08 + 0.9 * f), signal: S.abort.signal,
       });
       App.log("sticker", { webp: r.webp.size, ogg: r.ogg.size, lado: r.info.lado, fps: r.info.fps });
-      prog(`Sticker listo (${fmtB(r.webp.size)} + audio ${fmtB(r.ogg.size)}). Abriendo WhatsApp…`, 1);
-      if (!Nativo.P) { descargar(r.webp, "sticker.webp"); descargar(r.ogg, "sonido.ogg"); return; }
-      await Nativo.P.enviarSticker({ webp: await blobToB64(r.webp), ogg: await blobToB64(r.ogg), info: JSON.stringify(r.info) });
+      $("progreso").hidden = true;
+      hojaResultado(r);
     } catch (e) {
-      if (e && e.name === "AbortError") prog("Cancelado", 0);
-      else { App.log("enviar-error", String(e && (e.stack || e.message) || e)); $("error").hidden = false; $("error").textContent = "No se pudo crear el sticker: " + (e.message || e); }
+      $("progreso").hidden = true;
+      if (!(e && e.name === "AbortError")) { App.log("crear-error", String(e && (e.stack || e.message) || e)); toast("No se pudo crear: " + (e.message || e), 5000); }
     } finally {
-      S.busy = false; S.abort = null; setTimeout(() => { $("progreso").hidden = true; }, 1500); refresh();
+      if (srcPrevio) { vid.src = srcPrevio; try { vid.currentTime = S.vStart; } catch (e) { /* nada */ } }
+      S.busy = false; S.abort = null; sync();
     }
+  }
+
+  const EMOJIS = ["😂", "🤣", "😍", "😎", "😮", "😢", "😡", "👍", "🙏", "🎉", "🔥", "❤️", "💀", "🤡", "🥳", "🙈"];
+  async function hacerTray(webp) {
+    const bmp = await createImageBitmap(webp);
+    const c = new OffscreenCanvas(96, 96), x = c.getContext("2d");
+    x.drawImage(bmp, 0, 0, 96, 96); bmp.close();
+    return blobToB64(await c.convertToBlob({ type: "image/png" }));
+  }
+
+  async function hojaResultado(r) {
+    const paquetes = await Store.listar();
+    const url = URL.createObjectURL(r.webp), urlSnd = URL.createObjectURL(r.ogg);
+    const elegidos = new Set([S.sound && S.sound.emoji ? S.sound.emoji : "😂"]);
+    const emo = el("div", { class: "emojis" });
+    const lista = [...new Set([...elegidos, ...EMOJIS])];
+    const pintarEmo = () => { emo.replaceChildren(...lista.map((e) => el("button", { class: elegidos.has(e) ? "on" : "", onclick: () => { if (elegidos.has(e)) { if (elegidos.size > 1) elegidos.delete(e); } else if (elegidos.size < 3) elegidos.add(e); pintarEmo(); } }, e))); };
+    pintarEmo();
+    const nombre = el("input", { type: "text", value: S.L.text || (S.sound ? S.sound.nombre.replace(/^\S+\s/, "") : "Sticker con sonido"), maxlength: "80" });
+    const sel = el("select", null,
+      paquetes.map((p) => el("option", { value: p.id, selected: p.id === (S.ultimoPack || (paquetes[0] && paquetes[0].id)) ? "" : null }, `${p.nombre} (${p.stickers.length}/30)`)),
+      el("option", { value: "__nuevo" }, "＋ Nuevo paquete…"));
+    if (!paquetes.length) sel.value = "__nuevo";
+    const nuevoNombre = el("input", { type: "text", placeholder: "Nombre del paquete", value: "Mis stickers con sonido", maxlength: "120" });
+    const nuevoAutor = el("input", { type: "text", placeholder: "Autor (tu nombre)", value: localStorage.getItem("autor") || "", maxlength: "120" });
+    const cajaNuevo = el("div", null, el("label", { class: "campo" }, "Nombre del paquete"), nuevoNombre, el("label", { class: "campo" }, "Autor"), nuevoAutor);
+    const syncNuevo = () => { cajaNuevo.hidden = sel.value !== "__nuevo"; };
+    sel.onchange = syncNuevo; syncNuevo();
+    const btnOir = el("button", { class: "btn-sec", "data-txt": "▶ Escuchar", onclick: (e) => oir(urlSnd, e.currentTarget) }, "▶ Escuchar");
+
+    async function guardar() {
+      let packId = sel.value;
+      if (packId === "__nuevo") {
+        if (!nuevoNombre.value.trim()) { toast("Ponle nombre al paquete"); return null; }
+        try { localStorage.setItem("autor", nuevoAutor.value.trim()); } catch (e) { /* nada */ }
+        packId = (await Store.crear(nuevoNombre.value.trim(), nuevoAutor.value.trim())).id;
+      }
+      const res = await Store.guardar({
+        packId, webp: await blobToB64(r.webp), ogg: await blobToB64(r.ogg), info: JSON.stringify(r.info),
+        emojis: [...elegidos], nombre: nombre.value.trim() || "Sticker con sonido", tray: await hacerTray(r.webp),
+      });
+      S.ultimoPack = packId;
+      const p = res.paquetes.find((x) => x.id === packId);
+      return { packId, stickerId: res.id, p };
+    }
+    const btnGuardar = el("button", { class: "btn" }, "💾 Guardar en el paquete");
+    const btnEnviar = el("button", { class: "btn-sec ancho acento" }, "🚀 Guardar y enviar con sonido");
+    btnGuardar.onclick = async () => {
+      btnGuardar.disabled = true;
+      try {
+        const g = await guardar(); if (!g) return;
+        cerrarHoja();
+        const n = g.p.stickers.length;
+        toast(`Guardado en «${g.p.nombre}» (${n}/30)` + (n === 3 ? " · ¡ya puedes añadirlo a WhatsApp!" : n < 3 ? ` · faltan ${3 - n} para añadirlo a WhatsApp` : ""), 4000);
+      } catch (e) { toast("No se pudo guardar: " + (e.message || e), 5000); } finally { btnGuardar.disabled = false; }
+    };
+    btnEnviar.onclick = async () => {
+      btnEnviar.disabled = true;
+      try {
+        const g = await guardar(); if (!g) return;
+        cerrarHoja();
+        await Store.enviar(g.packId, g.stickerId);
+      } catch (e) { toast(e.message || String(e), 5000); } finally { btnEnviar.disabled = false; }
+    };
+    abrirHoja(
+      el("h3", null, "Tu sticker"),
+      el("img", { class: "prev-grande", src: url, alt: "" }),
+      el("div", { class: "fila", style: "justify-content:center" }, btnOir, el("span", { class: "muted" }, `${fmtB(r.webp.size)} · 🔊 ${fmtS(r.info.duracionAudio || D())}`)),
+      el("label", { class: "campo" }, "Nombre"), nombre,
+      el("label", { class: "campo" }, "Emojis (hasta 3, para buscarlo en WhatsApp)"), emo,
+      el("label", { class: "campo" }, "Paquete"), sel, cajaNuevo,
+      btnGuardar, btnEnviar,
+      el("button", { class: "btn-sec ancho", onclick: cerrarHoja }, "Descartar"),
+    );
+  }
+
+  // ================================================================ sonidos (biblioteca)
+  let catSel = "todos", playing = null;
+  const prev = new Audio();
+  function renderCats() {
+    const box = $("cats"); box.replaceChildren();
+    for (const c of [{ id: "todos", nombre: "Todos (" + Biblioteca.lista.length + ")" }].concat(Biblioteca.categorias))
+      box.append(el("button", { class: c.id === catSel ? "on" : "", onclick: () => { catSel = c.id; renderCats(); renderLista(); } }, c.nombre));
+  }
+  function renderLista() {
+    const q = norm($("buscar").value.trim()), box = $("lista"); box.replaceChildren();
+    let n = 0;
+    for (const cat of Biblioteca.categorias) {
+      if (catSel !== "todos" && catSel !== cat.id) continue;
+      const items = Biblioteca.lista.filter((s) => s.cat === cat.id && (!q || norm(s.nombre + " " + s.nota + " " + cat.nombre).includes(q)));
+      if (!items.length) continue;
+      box.append(el("div", { class: "grupo" }, cat.nombre));
+      for (const s of items) {
+        n++;
+        const pl = el("button", { class: "redondo", title: "Escuchar" }, "▶");
+        pl.onclick = (e) => { e.stopPropagation(); escuchar(s, pl); };
+        box.append(el("div", { class: "item", "data-id": s.id, onclick: () => escuchar(s, pl) },
+          el("span", { class: "em" }, s.emoji),
+          el("div", { class: "tx" }, el("b", null, s.nombre), el("small", null, fmtS(s.dur) + (s.nota ? " · " + s.nota : ""))),
+          pl, el("button", { class: "usar", onclick: (e) => { e.stopPropagation(); usar(s); } }, "Usar")));
+      }
+    }
+    if (!n) box.append(el("div", { class: "muted center pie" }, "No hay sonidos con ese nombre."));
+    marcarLista();
+  }
+  function marcarLista() { document.querySelectorAll("#lista .item").forEach((r) => r.classList.toggle("on", !!S.sound && S.sound.id === r.dataset.id)); }
+  async function escuchar(s, btn) {
+    if (playing === s.id && !prev.paused) { prev.pause(); btn.textContent = "▶"; playing = null; return; }
+    document.querySelectorAll("#lista .redondo").forEach((x) => (x.textContent = "▶"));
+    btn.textContent = "…";
+    try {
+      const f = await Biblioteca.render(s.id);
+      if (prev.src) URL.revokeObjectURL(prev.src);
+      prev.src = URL.createObjectURL(f); playing = s.id;
+      await prev.play(); btn.textContent = "■";
+      prev.onended = () => { btn.textContent = "▶"; playing = null; };
+    } catch (e) { btn.textContent = "▶"; }
+  }
+  async function usar(s) {
+    prev.pause();
+    const f = await Biblioteca.render(s.id);
+    await ponerSonido(f, "biblioteca", s.emoji + " " + s.nombre, { id: s.id, emoji: s.emoji });
+    if (S.visual) { ver("vCrear"); toast("Sonido: " + s.nombre); } else toast("Sonido elegido. Ahora elige tu video o foto en Crear.");
+  }
+  $("buscar").addEventListener("input", renderLista);
+
+  // ================================================================ mis stickers
+  let paqActual = null, cache = [];
+  async function pintarPaquetes() {
+    try { cache = await Store.listar(); } catch (e) { toast("No se pudieron leer tus paquetes: " + (e.message || e)); return; }
+    const box = $("paquetes"); box.replaceChildren();
+    if (!cache.length) box.append(el("div", { class: "muted center pie" }, "Aún no tienes paquetes. Crea un sticker y guárdalo."));
+    for (const p of cache) {
+      const estado = el("div", { class: "ok" });
+      box.append(el("div", { class: "paq", onclick: () => abrirPaquete(p.id) },
+        el("img", { src: p.stickers.length ? Store.url(p, "tray.png") : "", alt: "" }),
+        el("div", { class: "grow" }, el("b", null, p.nombre), el("div", { class: "muted" }, (p.autor ? p.autor + " · " : "") + p.stickers.length + "/30 stickers"), estado),
+        el("span", { class: "muted" }, "›")));
+      if (p.stickers.length >= 3) Store.estado(p.id).then((ok) => { if (ok) estado.textContent = "✓ En WhatsApp"; }).catch(() => {});
+    }
+    if (paqActual) pintarPaquete();
+  }
+  function abrirPaquete(id) { paqActual = id; $("misLista").hidden = true; $("misPaquete").hidden = false; pintarPaquete(); window.scrollTo(0, 0); }
+  $("btnVolverPaquetes").addEventListener("click", () => { paqActual = null; $("misLista").hidden = false; $("misPaquete").hidden = true; pintarPaquetes(); });
+  function pintarPaquete() {
+    const p = cache.find((x) => x.id === paqActual);
+    if (!p) { paqActual = null; $("misLista").hidden = false; $("misPaquete").hidden = true; return; }
+    $("paqTray").src = p.stickers.length ? Store.url(p, "tray.png") : "";
+    $("paqNombre").textContent = p.nombre; $("paqAutor").textContent = p.autor || "Sin autor";
+    $("paqCuenta").textContent = p.stickers.length + "/30 stickers";
+    const faltan = Math.max(0, 3 - p.stickers.length);
+    $("btnAgregarWa").disabled = !!faltan;
+    $("paqEstado").textContent = faltan ? `WhatsApp pide al menos 3 stickers: faltan ${faltan}.` : "";
+    if (!faltan) Store.estado(p.id).then((ok) => { if (ok) $("paqEstado").textContent = "✓ Este paquete ya está en WhatsApp (se actualiza solo)."; }).catch(() => {});
+    const g = $("grilla"); g.replaceChildren();
+    for (const s of p.stickers) g.append(el("button", { onclick: () => hojaSticker(p, s) }, el("img", { src: Store.url(p, s.id + ".webp"), alt: s.nombre || "" }), s.sonido ? el("span", { class: "snd" }, "🔊") : null));
+  }
+  function hojaSticker(p, s) {
+    const btnOir = s.sonido ? el("button", { class: "btn-sec", "data-txt": "▶ Escuchar", onclick: (e) => oir(Store.url(p, s.id + ".ogg"), e.currentTarget) }, "▶ Escuchar") : null;
+    const otros = cache.filter((x) => x.id !== p.id);
+    const mover = otros.length ? el("select", { onchange: async (e) => { if (!e.target.value) return; try { cache = await Store.mover(p.id, e.target.value, s.id); cerrarHoja(); pintarPaquete(); toast("Movido"); } catch (er) { toast(er.message || String(er)); } } },
+      el("option", { value: "" }, "Mover a otro paquete…"), otros.map((o) => el("option", { value: o.id }, o.nombre))) : null;
+    abrirHoja(
+      el("h3", null, s.nombre || "Sticker"),
+      el("img", { class: "prev-grande", src: Store.url(p, s.id + ".webp"), alt: "" }),
+      el("div", { class: "fila", style: "justify-content:center" }, btnOir, el("span", { class: "muted" }, (s.emojis || []).join(" "))),
+      s.sonido ? el("button", { class: "btn", onclick: async () => { cerrarHoja(); try { await Store.enviar(p.id, s.id); } catch (e) { toast(e.message || String(e), 4000); } } }, "🚀 Enviar con sonido") : null,
+      el("button", { class: "btn-sec ancho", onclick: async () => {
+        try { const r = await fetch(Store.url(p, s.id + ".webp")); cache = await Store.tray(p.id, await hacerTray(await r.blob())); cerrarHoja(); pintarPaquete(); toast("Ícono del paquete actualizado"); } catch (e) { toast(e.message || String(e)); }
+      } }, "⭐ Usar como ícono del paquete"),
+      mover,
+      el("button", { class: "btn-sec ancho peligro", style: "margin-top:8px", onclick: async () => {
+        if (!(await confirmar("¿Eliminar este sticker?", "Se borra de la app y del paquete de WhatsApp.", "Eliminar"))) return;
+        cache = await Store.borrarSticker(p.id, s.id); pintarPaquete();
+      } }, "🗑 Eliminar sticker"),
+    );
+  }
+  $("btnNuevoPaquete").addEventListener("click", async () => {
+    const r = await pedirTextos("Nuevo paquete", [{ label: "Nombre", valor: "Mis stickers con sonido" }, { label: "Autor", valor: localStorage.getItem("autor") || "", ph: "Tu nombre" }], "Crear");
+    if (!r || !r[0]) return;
+    try { localStorage.setItem("autor", r[1]); } catch (e) { /* nada */ }
+    const c = await Store.crear(r[0], r[1]); cache = c.paquetes; S.ultimoPack = c.id; abrirPaquete(c.id);
+  });
+  $("btnEditarPaquete").addEventListener("click", async () => {
+    const p = cache.find((x) => x.id === paqActual); if (!p) return;
+    const r = await pedirTextos("Editar paquete", [{ label: "Nombre", valor: p.nombre }, { label: "Autor", valor: p.autor }]);
+    if (!r || !r[0]) return;
+    cache = await Store.editar(p.id, r[0], r[1]); pintarPaquete();
+  });
+  $("btnBorrarPaquete").addEventListener("click", async () => {
+    const p = cache.find((x) => x.id === paqActual); if (!p) return;
+    if (!(await confirmar("¿Eliminar «" + p.nombre + "»?", "Se borran sus " + p.stickers.length + " stickers de la app.", "Eliminar"))) return;
+    cache = await Store.borrar(p.id); paqActual = null; $("misLista").hidden = false; $("misPaquete").hidden = true; pintarPaquetes();
+  });
+  $("btnAgregarWa").addEventListener("click", async () => {
+    const p = cache.find((x) => x.id === paqActual); if (!p) return;
+    try {
+      const r = await Store.agregar(p.id);
+      if (r && r.ok) toast("✓ Paquete añadido a WhatsApp", 3500);
+      else if (r && r.error) toast("WhatsApp no lo aceptó: " + r.error, 6000);
+      else toast("No se añadió (cancelado)");
+      pintarPaquete();
+    } catch (e) { toast(e.message || String(e), 5000); }
   });
 
-  // ================================================================ ayuda y arranque
-  $("btnAyuda").addEventListener("click", () => $("dlgAyuda").showModal());
-  const pie = document.querySelector(".pie");
-  const det = document.createElement("details");
-  det.innerHTML = '<summary class="muted">Registro técnico</summary><pre id="logBox" class="muted" style="white-space:pre-wrap;max-height:200px;overflow:auto"></pre><button class="mini" id="btnCopiarLog">Copiar registro</button>';
-  pie.append(det);
-  $("btnCopiarLog").addEventListener("click", () => navigator.clipboard && navigator.clipboard.writeText(LOG.join("\n")));
-
-  renderCats(); renderLista(); syncMix(); refresh();
-  Motor.capabilities().then((c) => {
-    App.log("capacidades", { ...c, nativo: Nativo.isNative, ua: navigator.userAgent });
-    const v = c.video ? "H.264 " + (c.videoHw === "prefer-hardware" ? "(hardware)" : "") : c.mediaRecorder.length ? "grabación en tiempo real" : "⚠️ sin códec de video";
-    $("caps").textContent = `Motor: ${v} · audio ${c.audio ? c.audio.toUpperCase() : "por grabación"} · ${Biblioteca.lista.length} sonidos`;
-  });
-  App.log("inicio", { version: "1.2.1", nativo: Nativo.isNative });
+  // ================================================================ arranque
+  renderCats(); renderLista(); sync(); ver("vCrear");
+  App.log("inicio", { version: VERSION, nativo: NATIVO });
 })();

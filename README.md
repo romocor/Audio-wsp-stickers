@@ -1,13 +1,17 @@
 # Stickers con Sonido (APK)
 
-App Android para crear stickers de WhatsApp con sonido: eliges un **video, foto o GIF**, le pones
-**música** (tuya, grabada o de la biblioteca de 126 sonidos libres) y la app genera un **video MP4
-cuadrado** con ese audio. Luego, en WhatsApp: Stickers → Crear → elegir el video → 🔊 mantener audio original.
+App Android para crear stickers de WhatsApp **con sonido**:
 
-- Todo se procesa en el teléfono (WebCodecs + mp4-muxer); nada se sube a internet.
-- Biblioteca: `web/js/biblioteca.js`, 126 sonidos sintetizados en la app (efectos, voces, animales,
-  videojuegos, alertas, fanfarrias) y melodías de dominio público tocadas nota por nota. Libres de derechos.
-- Nativo: `android/.../ArchivosPlugin.java` guarda en la galería (MediaStore) y comparte (FileProvider).
+- **Crear**: video, foto o GIF en un lienzo de 512 × 512 (tamaño estándar de sticker): arrastra para mover,
+  pellizca para zoom, *Rellenar* / *Ajustar*, recorte de hasta 10 s y texto encima.
+- **Sonidos**: 126 sonidos sintetizados en la app (libres de derechos; melodías de dominio público), tu propio
+  audio, grabación con el micrófono o el audio original del video.
+- **Mis stickers**: paquetes con nombre y autor. *Añadir a WhatsApp* los publica con la API oficial de paquetes
+  (3–30 stickers, 512 × 512, ≤ 500 KB; WhatsApp no admite sonido en paquetes). *🚀 Enviar con sonido* los envía
+  con su audio por WhatsApp Web, con una pantalla propia para vincular por código y elegir el chat.
+
+Código propio salvo Capacitor (MIT) y mp4-muxer (MIT). El proveedor de paquetes (`StickersProvider.java`) está
+escrito desde cero siguiendo la especificación pública de WhatsApp.
 
 ## Compilar y descargar el APK
 GitHub Actions (`.github/workflows/apk.yml`) compila y **firma** el APK en cada push a `main` y lo publica en
