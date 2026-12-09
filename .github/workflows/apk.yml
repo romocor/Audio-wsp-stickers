@@ -1,4 +1,4 @@
-name: Compilar APK (sin firmar)
+name: Compilar APK
 
 on:
   workflow_dispatch:
@@ -6,27 +6,44 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: write   # publicar en Releases y en la rama ci-salida
+  actions: write    # borrar artefactos viejos (libera la cuota)
 
 env:
-  VERSION_CODE: "5"
-  VERSION_NAME: "1.2.0"
+  VERSION_CODE: "6"
+  VERSION_NAME: "1.2.1"
   BUILD_TOOLS: "35.0.0"
   ANDROID_API: "35"
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      # La cuota de artefactos se llenaba con cada ejecución. El APK ahora va a Releases,
+      # así que los artefactos viejos se pueden borrar sin perder nada.
+      - name: Liberar cuota (borrar artefactos viejos)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" --jq '.artifacts[].id' | while read -r id; do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}" > /dev/null || true
+          done
+
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
 
@@ -34,7 +51,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p salida
+          mkdir -p salida apk
           SDK_ROOT="${RUNNER_TEMP}/android-sdk"
           mkdir -p "${SDK_ROOT}/cmdline-tools"
           curl -fsSL --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
@@ -68,25 +85,76 @@ jobs:
           set -euo pipefail
           chmod +x gradlew
           ./gradlew --no-daemon assembleRelease 2>&1 | tee "${GITHUB_WORKSPACE}/salida/gradle.log"
-          cp app/build/outputs/apk/release/app-release-unsigned.apk "${GITHUB_WORKSPACE}/salida/stickers-con-sonido-${VERSION_NAME}-sin-firmar.apk"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "${GITHUB_WORKSPACE}/apk/sin-firmar.apk"
           BT="${ANDROID_HOME}/build-tools/${BUILD_TOOLS}"
-          cp "$BT/lib/apksigner.jar" "${GITHUB_WORKSPACE}/salida/"
-          cp "$BT/zipalign" "${GITHUB_WORKSPACE}/salida/"
-          mkdir -p "${GITHUB_WORKSPACE}/salida/lib64" && cp -r "$BT"/lib64/* "${GITHUB_WORKSPACE}/salida/lib64/" 2>/dev/null || true
-          "$BT/aapt2" dump badging "${GITHUB_WORKSPACE}/salida/stickers-con-sonido-${VERSION_NAME}-sin-firmar.apk" | head -30 > "${GITHUB_WORKSPACE}/salida/badging.txt"
-          ls -la "${GITHUB_WORKSPACE}/salida"
+          "$BT/aapt2" dump badging "${GITHUB_WORKSPACE}/apk/sin-firmar.apk" 2>/dev/null | head -30 > "${GITHUB_WORKSPACE}/salida/badging.txt" || true
 
+      # Firma con TU keystore si existen los secretos STK_KS_B64 y STK_KS_PASS (así se instala encima
+      # de la versión anterior). Sin secretos usa una llave temporal: el APK se instala igual, pero
+      # para pasar de una versión a otra hay que desinstalar la anterior.
+      - name: Firmar APK
+        shell: bash
+        env:
+          STK_KS_B64: ${{ secrets.STK_KS_B64 }}
+          STK_KS_PASS: ${{ secrets.STK_KS_PASS }}
+          STK_KS_ALIAS: ${{ secrets.STK_KS_ALIAS }}
+        run: |
+          set -euo pipefail
+          BT="${ANDROID_HOME}/build-tools/${BUILD_TOOLS}"
+          KS="${RUNNER_TEMP}/stickers.jks"
+          ALIAS="${STK_KS_ALIAS:-stickers}"
+          if [ -n "${STK_KS_B64:-}" ] && [ -n "${STK_KS_PASS:-}" ]; then
+            echo "${STK_KS_B64}" | base64 -d > "$KS"
+            export KSPASS="${STK_KS_PASS}"
+            FIRMA="tu keystore"
+          else
+            echo "::warning::Faltan los secretos STK_KS_B64 y STK_KS_PASS: se firma con una llave temporal (para actualizar encima de otra versión hay que desinstalarla)."
+            ALIAS="stickers"
+            export KSPASS="clave-temporal-ci"
+            keytool -genkeypair -keystore "$KS" -alias "$ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KSPASS" -keypass "$KSPASS" -dname "CN=Stickers con Sonido, O=romocor, L=Lima, C=PE"
+            FIRMA="llave temporal"
+          fi
+          OUT="${GITHUB_WORKSPACE}/apk/StickersConSonido-${VERSION_NAME}.apk"
+          "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$ALIAS" --ks-pass env:KSPASS --key-pass env:KSPASS \
+            --out "$OUT" "${GITHUB_WORKSPACE}/apk/sin-firmar.apk"
+          "$BT/apksigner" verify --print-certs "$OUT" | tee "${GITHUB_WORKSPACE}/salida/firma.txt"
+          echo "FIRMA=${FIRMA}" >> "$GITHUB_ENV"
+          rm -f "$KS"
+          ls -la "${GITHUB_WORKSPACE}/apk"
+
+      # Releases no usa la cuota de artefactos: aquí siempre aparece el APK.
+      - name: Publicar APK en Releases
+        if: success()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION_NAME}"
+          APK="apk/StickersConSonido-${VERSION_NAME}.apk"
+          SHA="$(sha256sum "$APK" | cut -d' ' -f1)"
+          NOTAS="Commit ${GITHUB_SHA::7} · run ${GITHUB_RUN_ID} · firma: ${FIRMA} · SHA-256: ${SHA}"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --notes "$NOTAS"
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "Stickers con Sonido ${VERSION_NAME}" --notes "$NOTAS"
+          fi
+          gh release upload "$TAG" "$APK" --clobber
+          echo "### APK listo" >> "$GITHUB_STEP_SUMMARY"
+          echo "Descárgalo en **Releases › ${TAG}**: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
+
+      # Solo el APK (liviano) y pocos días; si la cuota está llena no rompe nada.
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: success()
         continue-on-error: true
         with:
-          name: stickers-con-sonido-sin-firmar
-          path: salida/
-          retention-days: 30
+          name: StickersConSonido-apk
+          path: apk/StickersConSonido-*.apk
+          retention-days: 3
 
-      # La salida (APK sin firmar + logs, nunca llaves) también queda en la rama ci-salida,
-      # para poder traerla sin la API de artefactos. Se publica aunque falle la compilación.
-      - name: Publicar en la rama ci-salida
+      # Solo los registros (sin APK ni llaves) en la rama ci-salida, para diagnosticar fallos.
+      - name: Publicar registros en la rama ci-salida
         if: always()
         shell: bash
         run: |
@@ -95,5 +163,5 @@ jobs:
           echo "run ${GITHUB_RUN_ID} · commit ${GITHUB_SHA} · estado ${{ job.status }}" > ESTADO.txt
           git init -q -b ci-salida
           git config user.name "github-actions"; git config user.email "actions@github.com"
-          git add -A && git commit -q -m "Salida ${VERSION_NAME} (run ${GITHUB_RUN_ID}, ${{ job.status }})"
+          git add -A && git commit -q -m "Registros ${VERSION_NAME} (run ${GITHUB_RUN_ID}, ${{ job.status }})"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" ci-salida

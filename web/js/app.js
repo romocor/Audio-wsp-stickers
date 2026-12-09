@@ -440,6 +440,14 @@
     if (Nativo.P) await Nativo.P.abrirWhatsApp(); else window.open("https://web.whatsapp.com", "_blank");
   }));
 
+  // Atajo sin WhatsApp Web: guarda el video y abre WhatsApp en un solo toque.
+  $("btnRapido").addEventListener("click", () => conBoton($("btnRapido"), async () => {
+    const r = S.result; if (!r) return;
+    const ruta = await guardar(r.blob, `sticker-sonido-${stamp()}.${r.ext}`, r.blob.type || "video/mp4");
+    App.log("guardado", ruta);
+    if (Nativo.P) await Nativo.P.abrirWhatsApp(); else window.open("https://web.whatsapp.com", "_blank");
+  }));
+
   // ================================================================ envío como sticker con sonido (WhatsApp Web integrado)
   $("btnDirecto").addEventListener("click", () => conBoton($("btnDirecto"), async () => {
     if (Nativo.P) await Nativo.P.abrirWhatsAppWeb(); else alert("Esto funciona en la app de Android. En la computadora usa la extensión de Chrome.");
@@ -495,5 +503,5 @@
     const v = c.video ? "H.264 " + (c.videoHw === "prefer-hardware" ? "(hardware)" : "") : c.mediaRecorder.length ? "grabación en tiempo real" : "⚠️ sin códec de video";
     $("caps").textContent = `Motor: ${v} · audio ${c.audio ? c.audio.toUpperCase() : "por grabación"} · ${Biblioteca.lista.length} sonidos`;
   });
-  App.log("inicio", { version: "1.2.0", nativo: Nativo.isNative });
+  App.log("inicio", { version: "1.2.1", nativo: Nativo.isNative });
 })();

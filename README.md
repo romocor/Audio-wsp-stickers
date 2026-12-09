@@ -9,18 +9,22 @@ cuadrado** con ese audio. Luego, en WhatsApp: Stickers → Crear → elegir el v
   videojuegos, alertas, fanfarrias) y melodías de dominio público tocadas nota por nota. Libres de derechos.
 - Nativo: `android/.../ArchivosPlugin.java` guarda en la galería (MediaStore) y comparte (FileProvider).
 
-## Compilar
-GitHub Actions (`.github/workflows/apk.yml`) compila el APK **sin firmar** en cada push a `main`
-y lo publica en la rama `ci-salida` (junto con `apksigner.jar` y los logs). La firma se hace aparte:
+## Compilar y descargar el APK
+GitHub Actions (`.github/workflows/apk.yml`) compila y **firma** el APK en cada push a `main` y lo publica en
+**Releases** (`v<VERSION_NAME>`), que no usa la cuota de artefactos. En *Actions* queda además una copia por 3 días.
+Los registros de cada compilación quedan en la rama `ci-salida`.
 
-```bash
-export STK_KS_PASS=...   # nunca en un archivo versionado
-java -jar apksigner.jar sign --ks stickers.jks --ks-key-alias stickers \
-  --ks-pass env:STK_KS_PASS --key-pass env:STK_KS_PASS \
-  --out stickers-con-sonido-X.Y.Z.apk stickers-con-sonido-X.Y.Z-sin-firmar.apk
-```
+**Firma estable (para instalar una versión encima de otra).** En el repo: *Settings › Secrets and variables › Actions*,
+crea estos secretos:
 
-El keystore (`stickers.jks`) **no va al repositorio**; sin él no se puede instalar una versión encima de otra.
+| Secreto | Valor |
+|---|---|
+| `STK_KS_B64` | `stickers.jks` en base64 (PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("stickers.jks")) \| Set-Clipboard`) |
+| `STK_KS_PASS` | contraseña del keystore |
+| `STK_KS_ALIAS` | (opcional) alias; por defecto `stickers` |
+
+Sin esos secretos el workflow firma con una llave temporal: el APK se instala, pero para actualizar hay que desinstalar
+la versión anterior. El keystore **no va al repositorio**.
 Para una versión nueva sube `VERSION_CODE` y `VERSION_NAME` en el workflow.
 
 App no oficial, sin relación con WhatsApp ni Meta. mp4-muxer © Vanilagy (MIT).
