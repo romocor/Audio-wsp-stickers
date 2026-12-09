@@ -50,8 +50,8 @@ public class StickersProvider extends ContentProvider {
     private void filaPaquete(MatrixCursor cur, JSONObject p) {
         cur.newRow()
                 .add("sticker_pack_identifier", p.optString("id"))
-                .add("sticker_pack_name", recortar(p.optString("nombre", "Mis stickers"), 128))
-                .add("sticker_pack_publisher", recortar(p.optString("autor", "Stickers con Sonido"), 128))
+                .add("sticker_pack_name", recortar(texto(p, "nombre", "Mis stickers"), 128))
+                .add("sticker_pack_publisher", recortar(texto(p, "autor", "Stickers con Sonido"), 128))
                 .add("sticker_pack_icon", "tray.png")
                 .add("android_play_store_link", "")
                 .add("ios_app_download_link", "")
@@ -62,6 +62,12 @@ public class StickersProvider extends ContentProvider {
                 .add("image_data_version", String.valueOf(p.optInt("version", 1)))
                 .add("whatsapp_will_not_cache_stickers", 0)
                 .add("animated_sticker_pack", 1);
+    }
+
+    // WhatsApp rechaza el paquete si el nombre o el autor están vacíos.
+    private static String texto(JSONObject p, String k, String porDefecto) {
+        String v = p.optString(k, "").trim();
+        return v.isEmpty() ? porDefecto : v;
     }
 
     private static String recortar(String s, int n) { return s.length() > n ? s.substring(0, n) : s; }

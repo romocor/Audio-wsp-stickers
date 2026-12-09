@@ -2,7 +2,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const MAX = Motor.MAX_SEG;
-  const VERSION = "1.3.0";
+  const VERSION = "1.3.1";
 
   // ================================================================ utilidades
   const LOG = [];
@@ -91,20 +91,30 @@
     };
   })();
 
-  // ================================================================ navegación
-  const TITULOS = { vCrear: "Crear sticker", vSonidos: "Sonidos", vMis: "Mis stickers" };
+  // ================================================================ navegación (pantalla principal + Mis stickers)
   function ver(id) {
-    document.querySelectorAll(".vista").forEach((v) => (v.hidden = v.id !== id));
-    document.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("on", b.dataset.v === id));
-    $("titulo").textContent = TITULOS[id];
-    $("barCrear").hidden = id !== "vCrear" || !S.visual;
+    $("vMis").hidden = id !== "vMis";
+    document.body.style.overflow = id === "vMis" ? "hidden" : "";
     if (id === "vMis") pintarPaquetes();
-    window.scrollTo(0, 0);
   }
-  document.querySelectorAll(".nav button").forEach((b) => b.addEventListener("click", () => ver(b.dataset.v)));
+  $("btnMis").addEventListener("click", () => ver("vMis"));
+  $("btnCerrarMis").addEventListener("click", () => ver("vCrear"));
   $("btnWa").addEventListener("click", async () => {
     if (P) await P.abrirWhatsAppWeb(); else toast("La conexión con WhatsApp funciona en la app de Android");
   });
+  $("btnAyuda").addEventListener("click", () => abrirHoja(
+    el("h3", null, "¿Cómo funciona?"),
+    el("ol", null,
+      el("li", null, "Elige un video, foto o GIF. Muévelo y haz zoom en el cuadro (512 × 512, tamaño de sticker)."),
+      el("li", null, "Elige el sonido: biblioteca, tu música, tu voz o el audio original del video."),
+      el("li", null, "Toca Crear: le pones nombre y emojis, y lo guardas en un paquete con nombre y autor."),
+      el("li", null, "En Mis stickers: «Añadir a WhatsApp» (sin sonido, límite de WhatsApp) o «🚀 Enviar con sonido».")),
+    el("button", { class: "btn", onclick: () => cerrarHoja() }, "Entendido")));
+  // pestañas de sonido
+  document.querySelectorAll("#tabsSonido button").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll("#tabsSonido button").forEach((x) => x.classList.toggle("on", x === b));
+    document.querySelectorAll("[data-pane]").forEach((pn) => { pn.hidden = pn.dataset.pane !== b.dataset.t; });
+  }));
 
   // ================================================================ hoja inferior
   function abrirHoja(...hijos) {
@@ -246,7 +256,9 @@
         fuente = { img: () => bmp, w: () => bmp.width, h: () => bmp.height, close: () => bmp.close() };
         $("recorteWrap").hidden = true;
       }
-      $("vacio").hidden = true; $("editor").hidden = false; $("barCrear").hidden = false;
+      $("editor").hidden = false;
+      $("visualInfo").textContent = m.kind === "video" ? `Video · ${fmtS(m.duration)} · ${m.width}×${m.height}. Elige el tramo abajo (hasta 10 s).`
+        : m.kind === "anim" ? `GIF animado · ${fmtS(m.duration)}. Se repite mientras dure el sonido.` : `Foto · ${m.width}×${m.height}. Dura lo que dure el sonido.`;
       $("guiaLienzo").style.opacity = ".85"; setTimeout(() => ($("guiaLienzo").style.opacity = "0"), 3500);
       if (S.sound) ventanaAudio();
       App.log("visual", { tipo: m.kind, dur: m.duration, w: m.width, h: m.height, bytes: f.size });
@@ -270,12 +282,11 @@
     };
   }
   $("inVisual").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; elegirVisual(f); });
-  $("inCambiar").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; elegirVisual(f); });
 
   // dibujo continuo del lienzo
   function pintar() {
     requestAnimationFrame(pintar);
-    if (!fuente || $("vCrear").hidden || document.hidden) return;
+    if (!fuente || !$("vMis").hidden || document.hidden) return;
     const src = fuente.img();
     if (!src || !fuente.w()) return;
     try { WAAS.drawFrame(cx, src, S.L, 512); } catch (e) { /* cuadro no listo */ }
@@ -359,7 +370,6 @@
     const fin = S.aEnd; const tick = () => { if (aud.paused) return; if (aud.currentTime >= fin) { aud.pause(); return; } requestAnimationFrame(tick); }; tick();
   });
   aud.onplay = () => ($("btnOirSonido").textContent = "■"); aud.onpause = () => ($("btnOirSonido").textContent = "▶");
-  $("btnIrBiblioteca").addEventListener("click", () => ver("vSonidos"));
   $("inAudio").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) ponerSonido(f, "archivo", "📁 " + f.name); });
 
   let rec = null;
@@ -400,8 +410,11 @@
     $("chkOriginal").checked = !!S.original;
     $("mezcla").hidden = !(S.sound && isVid && v.hasAudio && S.original);
     $("rowVolSonido").hidden = !S.sound; $("rowVolOriginal").hidden = !(isVid && S.original);
-    if (isVid) $("lblRecorte").textContent = `Recorte: ${fmtS(S.vStart)} → ${fmtS(S.vEnd)} (${fmtS(D())}, máx. 10 s)`;
+    $("btnPrevia").hidden = !v;
+    if (isVid) $("lblRecorte").textContent = `${fmtS(S.vStart)} → ${fmtS(S.vEnd)} (${fmtS(D())})`;
     $("btnCrear").disabled = !listo() || S.busy;
+    $("secFormato").classList.toggle("off", !v || S.busy);
+    $("secCrear").classList.toggle("off", !v || S.busy);
     if (v) {
       const partes = [v.kind === "video" ? "Video" : v.kind === "anim" ? "GIF" : "Foto", "512 × 512", fmtS(D())];
       if (S.sound) partes.push(S.sound.nombre);
@@ -493,6 +506,7 @@
     const btnOir = el("button", { class: "btn-sec", "data-txt": "▶ Escuchar", onclick: (e) => oir(urlSnd, e.currentTarget) }, "▶ Escuchar");
 
     async function guardar() {
+      if (sel.value === "__nuevo" && !nuevoAutor.value.trim()) { toast("Escribe el autor: WhatsApp no acepta paquetes sin autor"); nuevoAutor.focus(); return null; }
       let packId = sel.value;
       if (packId === "__nuevo") {
         if (!nuevoNombre.value.trim()) { toast("Ponle nombre al paquete"); return null; }
@@ -584,7 +598,8 @@
     prev.pause();
     const f = await Biblioteca.render(s.id);
     await ponerSonido(f, "biblioteca", s.emoji + " " + s.nombre, { id: s.id, emoji: s.emoji });
-    if (S.visual) { ver("vCrear"); toast("Sonido: " + s.nombre); } else toast("Sonido elegido. Ahora elige tu video o foto en Crear.");
+    toast(S.visual ? "Sonido: " + s.nombre : "Sonido elegido. Ahora elige tu video o foto arriba.");
+    $("sonidoSel").scrollIntoView({ behavior: "smooth", block: "center" });
   }
   $("buscar").addEventListener("input", renderLista);
 
@@ -642,13 +657,15 @@
   $("btnNuevoPaquete").addEventListener("click", async () => {
     const r = await pedirTextos("Nuevo paquete", [{ label: "Nombre", valor: "Mis stickers con sonido" }, { label: "Autor", valor: localStorage.getItem("autor") || "", ph: "Tu nombre" }], "Crear");
     if (!r || !r[0]) return;
+    if (!r[1]) { toast("Escribe el autor: WhatsApp no acepta paquetes sin autor"); return; }
     try { localStorage.setItem("autor", r[1]); } catch (e) { /* nada */ }
     const c = await Store.crear(r[0], r[1]); cache = c.paquetes; S.ultimoPack = c.id; abrirPaquete(c.id);
   });
   $("btnEditarPaquete").addEventListener("click", async () => {
     const p = cache.find((x) => x.id === paqActual); if (!p) return;
-    const r = await pedirTextos("Editar paquete", [{ label: "Nombre", valor: p.nombre }, { label: "Autor", valor: p.autor }]);
+    const r = await pedirTextos("Nombre y autor", [{ label: "Nombre del paquete", valor: p.nombre }, { label: "Autor", valor: p.autor || localStorage.getItem("autor") || "", ph: "Tu nombre" }]);
     if (!r || !r[0]) return;
+    if (!r[1]) { toast("El autor es obligatorio para WhatsApp"); return; }
     cache = await Store.editar(p.id, r[0], r[1]); pintarPaquete();
   });
   $("btnBorrarPaquete").addEventListener("click", async () => {
@@ -656,12 +673,57 @@
     if (!(await confirmar("¿Eliminar «" + p.nombre + "»?", "Se borran sus " + p.stickers.length + " stickers de la app.", "Eliminar"))) return;
     cache = await Store.borrar(p.id); paqActual = null; $("misLista").hidden = false; $("misPaquete").hidden = true; pintarPaquetes();
   });
+  // Revisa el paquete con las reglas de WhatsApp antes de enviárselo.
+  const u24 = (b, o) => b[o] | (b[o + 1] << 8) | (b[o + 2] << 16);
+  async function validarPaquete(p) {
+    const err = [];
+    if (!p.nombre || !p.nombre.trim()) err.push("El paquete no tiene nombre.");
+    if (!p.autor || !p.autor.trim()) err.push("El paquete no tiene autor (WhatsApp lo exige). Toca «✎ Nombre y autor».");
+    if (p.stickers.length < 3) err.push(`Tiene ${p.stickers.length} stickers; WhatsApp pide al menos 3.`);
+    if (p.stickers.length > 30) err.push("Tiene más de 30 stickers.");
+    try {
+      const t = await (await fetch(Store.url(p, "tray.png"))).blob();
+      const bm = await createImageBitmap(t);
+      if (bm.width !== 96 || bm.height !== 96) err.push(`El ícono mide ${bm.width}×${bm.height} (debe ser 96×96).`);
+      if (t.size > 50 * 1024) err.push(`El ícono pesa ${fmtB(t.size)} (máx. 50 KB).`);
+      bm.close();
+    } catch (e) { err.push("Falta el ícono del paquete: abre un sticker y toca «⭐ Usar como ícono»."); }
+    for (const [i, s] of p.stickers.entries()) {
+      const n = `Sticker ${i + 1}`;
+      try {
+        const b = new Uint8Array(await (await (await fetch(Store.url(p, s.id + ".webp"))).blob()).arrayBuffer());
+        if (b.length > 500 * 1024) err.push(`${n}: pesa ${fmtB(b.length)} (máx. 500 KB).`);
+        let w = 0, h = 0, frames = 0, total = 0, corto = false;
+        for (let o = 12; o + 8 <= b.length;) {
+          const tag = String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+          const len = b[o + 4] | (b[o + 5] << 8) | (b[o + 6] << 16) | (b[o + 7] << 24);
+          if (tag === "VP8X") { w = u24(b, o + 12) + 1; h = u24(b, o + 15) + 1; }
+          if (tag === "ANMF") { frames++; const d = u24(b, o + 8 + 12); total += d; if (d < 8) corto = true; }
+          o += 8 + len + (len & 1);
+        }
+        if (w !== 512 || h !== 512) err.push(`${n}: mide ${w}×${h} (debe ser 512×512). Vuelve a crearlo.`);
+        if (frames < 2) err.push(`${n}: no es animado (los paquetes de esta app son animados).`);
+        if (total > 10000) err.push(`${n}: dura ${fmtS(total / 1000)} (máx. 10 s).`);
+        if (corto) err.push(`${n}: tiene cuadros de menos de 8 ms.`);
+        if (!s.emojis || !s.emojis.length) err.push(`${n}: no tiene emoji.`);
+      } catch (e) { err.push(`${n}: no se pudo leer (${e.message || e}).`); }
+    }
+    return err;
+  }
   $("btnAgregarWa").addEventListener("click", async () => {
     const p = cache.find((x) => x.id === paqActual); if (!p) return;
+    const err = await validarPaquete(p);
+    if (err.length) {
+      App.log("paquete-invalido", err);
+      abrirHoja(el("h3", null, "Hay que corregir esto antes"), el("ul", { class: "errores" }, err.map((x) => el("li", null, x))),
+        !p.autor ? el("button", { class: "btn", onclick: () => { cerrarHoja(); $("btnEditarPaquete").click(); } }, "✎ Poner nombre y autor") : null,
+        el("button", { class: "btn-sec", onclick: cerrarHoja }, "Cerrar"));
+      return;
+    }
     try {
       const r = await Store.agregar(p.id);
       if (r && r.ok) toast("✓ Paquete añadido a WhatsApp", 3500);
-      else if (r && r.error) toast("WhatsApp no lo aceptó: " + r.error, 6000);
+      else if (r && r.error) { App.log("whatsapp-rechazo", r.error); toast("WhatsApp no lo aceptó: " + r.error, 6000); }
       else toast("No se añadió (cancelado)");
       pintarPaquete();
     } catch (e) { toast(e.message || String(e), 5000); }
