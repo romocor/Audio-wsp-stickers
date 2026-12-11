@@ -57,16 +57,22 @@ import java.util.regex.Pattern;
 public class WaWebActivity extends AppCompatActivity {
 
     private static final String URL = "https://web.whatsapp.com/";
-    private static final String[] SCRIPTS = {"logger", "convert", "biblioteca", "sounds", "wa", "ui", "main", "apk"};
+    private static final String[] SCRIPTS = {"logger", "convert", "wa", "conexion"};
     private static final int REQ_MIC = 41;
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingPermission;
     private String bundle;
-    private TextView banner;
+    private Button volver;
     private boolean paginaLista = false;
     private boolean enviando = false;
+    private String idioma = "es";
+
+    private static String idiomaDe(Intent i) {
+        String x = i == null ? null : i.getStringExtra("idioma");
+        return "en".equals(x) ? "en" : "es";
+    }
 
     private final ActivityResultLauncher<Intent> filePicker = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(), result -> {
@@ -86,29 +92,20 @@ public class WaWebActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         bundle = leerScripts();
+        idioma = idiomaDe(getIntent());
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#111b21"));
+        boolean noche = (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        root.setBackgroundColor(Color.parseColor(noche ? "#0e1514" : "#fdf8f7"));
         web = new WebView(this);
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Barra de estado del envío (arriba) y botones pequeños (abajo a la izquierda).
-        banner = new TextView(this);
-        banner.setTextColor(Color.WHITE);
-        banner.setTextSize(15);
-        banner.setPadding(dp(16), dp(12), dp(16), dp(12));
-        banner.setBackgroundColor(Color.parseColor("#008069"));
-        banner.setVisibility(View.GONE);
-        root.addView(banner, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
-
-        LinearLayout barra = new LinearLayout(this);
-        barra.setOrientation(LinearLayout.VERTICAL);
-        barra.addView(boton("✕", "#cc54656f", v -> finish()));
-        barra.addView(boton("📋", "#cc54656f", v -> copiarRegistro()));
-        barra.addView(boton("↻", "#cc54656f", v -> { enviando = false; paginaLista = false; web.reload(); }));
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START | Gravity.CENTER_VERTICAL);
-        lp.setMargins(dp(6), 0, 0, 0);
-        root.addView(barra, lp);
+        // Botón que solo aparece si el usuario abre "Ver WhatsApp Web" desde la pantalla propia.
+        volver = boton("en".equals(idioma) ? "↩ Back" : "↩ Volver", "#e600a884", v -> { js("window.SCS&&SCS.mostrar()"); volver.setVisibility(View.GONE); });
+        volver.setVisibility(View.GONE);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(110), dp(44), Gravity.END | Gravity.TOP);
+        lp.setMargins(0, dp(10), dp(10), 0);
+        root.addView(volver, lp);
         setContentView(root);
 
         WebSettings s = web.getSettings();
@@ -202,11 +199,7 @@ public class WaWebActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                // Si el panel de stickers está abierto, se cierra; si no, se vuelve a la app.
-                web.evaluateJavascript("(function(){var r=document.getElementById('waas-root');var o=r&&r.shadowRoot&&r.shadowRoot.querySelector('.overlay');" +
-                        "if(o&&o.style.display!=='none'){WAAS.togglePanel();return 1}return 0})()", res -> {
-                    if (!"1".equals(res)) finish();
-                });
+                web.evaluateJavascript("window.SCS?SCS.atras():0", res -> { if (!"1".equals(res)) finish(); });
             }
         });
 
@@ -225,11 +218,8 @@ public class WaWebActivity extends AppCompatActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (intent.hasExtra("idioma")) idioma = idiomaDe(intent);
         if (paginaLista) enviarPendiente();
-    }
-
-    private void estado(String t) {
-        runOnUiThread(() -> { banner.setText(t); banner.setVisibility(t == null || t.isEmpty() ? View.GONE : View.VISIBLE); });
     }
 
     private static String b64(File f) throws Exception {
@@ -250,24 +240,41 @@ public class WaWebActivity extends AppCompatActivity {
             webp = b64(w); ogg = b64(o);
             info = new String(android.util.Base64.decode(b64(inf), Base64.DEFAULT), StandardCharsets.UTF_8);
             new org.json.JSONObject(info);
-        } catch (Exception e) { estado("No se pudo leer el sticker: " + e.getMessage()); return; }
+        } catch (Exception e) { Toast.makeText(this, "No se pudo leer el sticker: " + e.getMessage(), Toast.LENGTH_LONG).show(); return; }
         enviando = true;
-        estado("⏳ Preparando el envío…");
-        String js = "(async()=>{const E=t=>{try{StickersApp.estado(String(t))}catch(e){}};const sl=ms=>new Promise(r=>setTimeout(r,ms));" +
-                "try{let me=null;for(let i=0;i<900&&!me;i++){try{if(window.WAAS&&WAAS.wa&&WAAS.wa.hasLoader()){const M=WAAS.wa.ns('WAWebUserPrefsMeUser');" +
-                "me=(M.getMaybeMePnUser&&M.getMaybeMePnUser())||(M.getMaybeMeLidUser&&M.getMaybeMeLidUser())||null;if(me&&!WAAS.wa.ns('WAWebChatCollection').ChatCollection)me=null}}catch(e){}" +
-                "if(!me){if(i===6)E('🔗 Vincula tu WhatsApp: toca «Vincular con número de teléfono» (el sticker se enviará solo al terminar)');await sl(1000)}}" +
-                "if(!me)throw new Error('WhatsApp Web no inició sesión');E('⏳ Conectando con tu WhatsApp…');await sl(6000);" +
-                "const b=(s,t)=>new Blob([Uint8Array.from(atob(s),c=>c.charCodeAt(0))],{type:t});" +
-                "await WAAS.run('enviar-apk',()=>WAAS.wa.publish({webp:b('" + webp + "','image/webp'),ogg:b('" + ogg + "','audio/ogg; codecs=opus'),info:" + info + "}," +
-                "{destino:'propio',abrirReenviar:true,onProgress:t=>E('⏳ '+t)}));StickersApp.terminado(true,'')}" +
-                "catch(e){StickersApp.terminado(false,String(e&&e.message||e))}})();";
+        String js = "(function t(n){if(window.SCS){SCS.pendiente({webp:'" + webp + "',ogg:'" + ogg + "',info:" + info + "})}else if(n<120){setTimeout(()=>t(n+1),500)}})(0)";
         web.evaluateJavascript(js, null);
     }
 
     private class Puente {
         @JavascriptInterface
-        public void estado(String t) { WaWebActivity.this.estado(t); }
+        public void cerrar() { runOnUiThread(WaWebActivity.this::finish); }
+
+        @JavascriptInterface
+        public void abrirWhatsApp() {
+            runOnUiThread(() -> {
+                for (String pkg : new String[]{"com.whatsapp", "com.whatsapp.w4b"}) {
+                    Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+                    if (i != null) { startActivity(i); return; }
+                }
+                Toast.makeText(WaWebActivity.this, "WhatsApp no está instalado", Toast.LENGTH_SHORT).show();
+            });
+        }
+
+        @JavascriptInterface
+        public void copiar(String t) {
+            runOnUiThread(() -> {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("codigo", t));
+                Toast.makeText(WaWebActivity.this, "Copiado: " + t, Toast.LENGTH_SHORT).show();
+            });
+        }
+
+        @JavascriptInterface
+        public void registro() { runOnUiThread(WaWebActivity.this::copiarRegistro); }
+
+        @JavascriptInterface
+        public void mostrarVolver() { runOnUiThread(() -> volver.setVisibility(View.VISIBLE)); }
 
         @JavascriptInterface
         public void terminado(boolean ok, String error) {
@@ -276,10 +283,6 @@ public class WaWebActivity extends AppCompatActivity {
                 if (ok) {
                     File dir = new File(getCacheDir(), "envio");
                     new File(dir, "sticker.webp").delete(); new File(dir, "sonido.ogg").delete(); new File(dir, "info.json").delete();
-                    estado("✅ Enviado a tu chat «Tú». Elige a quién reenviarlo, o toca ✕ para volver.");
-                    banner.postDelayed(() -> estado(""), 8000);
-                } else {
-                    estado("❌ No se pudo enviar: " + error + "  · Toca ↻ para reintentar o 📋 para copiar el registro.");
                 }
             });
         }
@@ -296,7 +299,7 @@ public class WaWebActivity extends AppCompatActivity {
     }
 
     private void inyectar() {
-        js("(function(){if(window.WAAS&&window.WAAS._started)return;" + bundle + "\n})();");
+        js("(function(){if(window.SCS)return;window.SCS_LANG=\"" + idioma + "\";" + bundle + "\n})();");
     }
 
     private void js(String code) {
