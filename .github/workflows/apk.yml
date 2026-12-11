@@ -10,8 +10,8 @@ permissions:
   actions: write    # borrar artefactos viejos (libera la cuota)
 
 env:
-  VERSION_CODE: "6"
-  VERSION_NAME: "1.2.1"
+  VERSION_CODE: "9"
+  VERSION_NAME: "1.4.0"
   BUILD_TOOLS: "35.0.0"
   ANDROID_API: "35"
 
