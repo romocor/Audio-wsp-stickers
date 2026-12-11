@@ -69,3 +69,63 @@ dialog::backdrop { background: rgba(0,0,0,.5); }
 .trim-times { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); margin: 0 12px; }
 .card.destacado { border: 2px solid var(--verde2); }
 .card.destacado details { margin-top: 6px; } .card.destacado ol { padding-left: 20px; } .card.destacado li { margin: 4px 0; }
+
+/* ===================== 1.3: editor, paquetes y hojas (mismo estilo) ===================== */
+.grow { flex: 1; min-width: 0; }
+.center { text-align: center; }
+.top-btn { border: 1px solid rgba(255,255,255,.6); background: transparent; color: #fff; border-radius: 18px; padding: 7px 11px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.fila { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+.fila .seg { flex: 1; }
+.lienzo-wrap { position: relative; width: 100%; max-width: 420px; margin: 10px auto 4px; aspect-ratio: 1; border-radius: 16px; overflow: hidden;
+  background: repeating-conic-gradient(#8883 0 25%, transparent 0 50%) 50% / 20px 20px; touch-action: none; border: 1px solid var(--line); }
+#lienzo { width: 100%; height: 100%; display: block; }
+.guia-lienzo { position: absolute; left: 0; right: 0; bottom: 8px; text-align: center; font-size: 12px; color: #fff; text-shadow: 0 1px 3px #000; pointer-events: none; transition: opacity .6s; }
+.slider-row { grid-template-columns: 96px 1fr 50px; }
+.slider-row input { grid-column: auto; }
+.slider-row .val { grid-column: auto; grid-row: auto; }
+input[type=text] { width: 100%; padding: 11px 14px; border-radius: 22px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font: inherit; }
+.redondo { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); flex: none; font-size: 14px; }
+.item .redondo { width: 38px; height: 38px; }
+.sel-box .label-row { margin-top: 0; }
+.sec-btn.peligro { color: var(--err); margin-top: 18px; }
+.sec-btn.acento { background: var(--claro); }
+/* hojas inferiores */
+.velo { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 20; }
+.hoja { position: fixed; left: 0; right: 0; bottom: 0; z-index: 21; background: var(--card); color: var(--fg); border-radius: 20px 20px 0 0; padding: 10px 16px calc(env(safe-area-inset-bottom) + 18px); max-height: 92vh; overflow-y: auto; max-width: 680px; margin: 0 auto; box-shadow: 0 -4px 20px rgba(0,0,0,.2); }
+.hoja::before { content: ""; display: block; width: 40px; height: 4px; border-radius: 2px; background: var(--line); margin: 0 auto 10px; }
+.hoja h3 { text-align: center; margin: 4px 0 8px; }
+.hoja .btn { display: flex; width: 100%; align-items: center; justify-content: center; min-height: 48px; border: 0; border-radius: 24px; background: var(--verde); color: #fff; font-weight: 600; font-size: 15.5px; margin: 8px 0; }
+.hoja .btn:disabled { opacity: .45; }
+.hoja .btn-sec { display: flex; width: 100%; align-items: center; justify-content: center; min-height: 44px; border-radius: 22px; border: 1px solid var(--line); background: var(--card); font-weight: 600; margin: 6px 0; }
+.hoja .btn-sec.acento { background: var(--claro); }
+.hoja .btn-sec.peligro { color: var(--err); }
+.hoja .fila .btn-sec { width: auto; padding: 0 16px; }
+.hoja label.campo { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
+.hoja select { width: 100%; padding: 11px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font: inherit; }
+.prev-grande { width: 210px; height: 210px; margin: 6px auto; display: block; object-fit: contain; border-radius: 16px; background: repeating-conic-gradient(#8883 0 25%, transparent 0 50%) 50% / 18px 18px; }
+.emojis { display: flex; flex-wrap: wrap; gap: 6px; }
+.emojis button { font-size: 21px; width: 42px; height: 42px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); }
+.emojis button.on { border-color: var(--verde2); background: var(--claro); }
+.errores { background: #fde8e8; color: #8a1c1c; border-radius: 12px; padding: 10px 14px; font-size: 13.5px; }
+.errores li { margin: 4px 0; }
+/* Mis stickers */
+.pantalla { position: fixed; inset: 0; z-index: 10; background: var(--bg); overflow-y: auto; }
+.pantalla-cuerpo { max-width: 680px; margin: 0 auto; padding: 10px 10px calc(env(safe-area-inset-bottom) + 30px); }
+.aviso { font-size: 13.5px; line-height: 1.45; }
+.paq { display: flex; align-items: center; gap: 12px; background: var(--card); border-radius: 14px; padding: 12px; margin: 10px 0; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.paq img, .paq-cab img { width: 58px; height: 58px; border-radius: 12px; background: var(--bg); object-fit: contain; flex: none; }
+.paq b { display: block; }
+.paq .ok { color: var(--verde2); font-size: 12.5px; font-weight: 600; }
+.paq-cab { display: flex; gap: 12px; align-items: center; margin-bottom: 6px; }
+.paq-cab b { font-size: 17px; }
+.grilla { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+.grilla button { position: relative; aspect-ratio: 1; border-radius: 14px; border: 1px solid var(--line); background: repeating-conic-gradient(#8882 0 25%, var(--card) 0 50%) 50% / 16px 16px; padding: 4px; }
+.grilla img { width: 100%; height: 100%; object-fit: contain; }
+.grilla .snd { position: absolute; top: 4px; right: 6px; font-size: 13px; }
+/* progreso y avisos */
+.progreso { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; }
+.progreso .caja { background: var(--card); border-radius: 18px; padding: 22px; width: min(86vw, 340px); text-align: center; display: grid; gap: 12px; }
+.spin { width: 40px; height: 40px; border: 4px solid var(--line); border-top-color: var(--verde2); border-radius: 50%; margin: 0 auto; animation: g 1s linear infinite; }
+@keyframes g { to { transform: rotate(360deg); } }
+.progreso .bar { margin-top: 0; }
+.toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 24px); transform: translateX(-50%); background: #111b21; color: #fff; padding: 10px 16px; border-radius: 20px; font-size: 14px; font-weight: 600; z-index: 40; max-width: 90vw; text-align: center; }
