@@ -1,0 +1,103 @@
+/* ===== Tema 1.4: diseño de Figma (NeuroSpace › StickerSound): Poppins, verde #00a884, tarjetas con borde, barra inferior ===== */
+@font-face { font-family: "Poppins"; font-weight: 400; font-style: normal; src: url("../fonts/poppins-400.woff") format("woff"); font-display: swap; }
+@font-face { font-family: "Poppins"; font-weight: 500; font-style: normal; src: url("../fonts/poppins-500.woff") format("woff"); font-display: swap; }
+@font-face { font-family: "Poppins"; font-weight: 700; font-style: normal; src: url("../fonts/poppins-700.woff") format("woff"); font-display: swap; }
+:root { --verde:#00a884; --verde2:#00a884; --verdeosc:#008069; --claro:#e2f5ef; --seg:#b9e9dd; --bg:#fdf8f7; --card:#fff; --fg:#1b1f1e; --muted:#5d6c68; --line:#cde3dc; --borde:#00a884; --err:#c62828; --nav-h:68px; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0e1514; --card:#15201e; --fg:#e8eeed; --muted:#9bb0ab; --line:#27403a; --claro:#12372e; --seg:#1d3d35; } }
+html, body { font-family: "Poppins", system-ui, Roboto, "Segoe UI", sans-serif; font-size: 14.5px; }
+.ic { width: 24px; height: 24px; fill: currentColor; flex: none; display: inline-block; vertical-align: middle; }
+.ic.sm { width: 18px; height: 18px; }
+
+/* cabecera */
+.top { border-radius: 0 0 26px 26px; background: var(--verde); padding: calc(env(safe-area-inset-top) + 16px) 18px 18px; justify-content: flex-start; box-shadow: 0 2px 10px rgba(0,0,0,.12); }
+.top h1 { font-size: 20px; font-weight: 700; letter-spacing: .1px; }
+.top .icon-btn { width: 44px; height: 44px; border: none; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; margin: -6px -8px -6px 0; }
+.top .icon-btn:active { background: rgba(255,255,255,.2); }
+#btnAtras { margin: -6px 0 -6px -10px; }
+
+/* vistas */
+.vista { max-width: 680px; margin: 0 auto; padding: 14px 14px calc(var(--nav-h) + env(safe-area-inset-bottom) + 26px); }
+body.con-accion .vista { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 118px); }
+main { padding: 0; max-width: none; }
+
+/* tarjetas */
+.card { background: var(--card); border: 1px solid var(--borde); border-radius: 20px; box-shadow: none; padding: 16px; margin: 12px 0; }
+h2 { color: var(--verde); font-size: 16px; font-weight: 700; margin: 0 0 10px; gap: 8px; }
+h2 .ic { width: 22px; height: 22px; }
+.muted { color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.card.aviso { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; } .card.aviso .ic { color: var(--verde); margin-top: 1px; }
+.card.destacado { border-width: 1px; }
+
+/* botones */
+.btn, .big-btn, .sec-btn { display: flex; width: 100%; align-items: center; justify-content: center; gap: 8px; min-height: 50px; padding: 10px 18px; border-radius: 999px; font-family: inherit; font-weight: 500; font-size: 15.5px; border: 1.5px solid transparent; margin: 10px 0 6px; cursor: pointer; }
+.btn.pri, .big-btn { background: var(--verde); color: #fff; }
+.btn.sec, .sec-btn { background: transparent; border-color: var(--verde); color: var(--verde); }
+.btn.alt, .big-btn.alt { background: var(--claro); color: var(--fg); border-color: var(--line); }
+.btn.rec, .big-btn.rec { background: #e53935; color: #fff; } .btn.rec.on { background: #7a1010; animation: lat 1s infinite; }
+.btn.peligro, .sec-btn.peligro { color: var(--err); border-color: var(--err); margin-top: 18px; }
+.btn.grande { min-height: 54px; font-size: 16px; margin-top: 16px; }
+.btn:disabled { opacity: .42; }
+.mini { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--verde); background: transparent; color: var(--verde); font-family: inherit; font-size: 12.5px; font-weight: 500; }
+.redondo { border: 1.5px solid var(--verde); color: var(--verde); background: var(--card); display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.redondo .ic { width: 22px; height: 22px; }
+.atras { display: inline-flex; align-items: center; gap: 6px; border: none; background: transparent; color: var(--verde); font-weight: 500; font-size: 14px; padding: 6px 4px; font-family: inherit; }
+
+/* segmentados y pestañas (contenedor verde claro, activo blanco) */
+.seg, .tabs { background: var(--seg); border: none; border-radius: 999px; padding: 4px; gap: 4px; }
+.seg button, .tabs button { border-radius: 999px; background: transparent; color: var(--fg); font-family: inherit; font-weight: 500; font-size: 13px; padding: 9px 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.seg button.on, .tabs button.on { background: #fff; color: #0b3d33; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+@media (prefers-color-scheme: dark) { .seg button.on, .tabs button.on { background: var(--card); color: var(--fg); } }
+.tabs { margin: 4px 0 10px; }
+.chips button { font-family: inherit; border-color: var(--line); }
+.chips button.on { background: var(--verde); border-color: var(--verde); }
+input[type=search], input[type=text] { font-family: inherit; background: var(--bg); border: 1px solid var(--line); }
+input[type=range], input[type=checkbox] { accent-color: var(--verde); }
+details summary { cursor: pointer; color: var(--verde); font-weight: 500; margin: 8px 0 2px; }
+.lista { border-color: var(--line); } .item.on { background: var(--claro); } .item .usar { background: var(--verde); font-family: inherit; }
+.item .play { border-color: var(--verde); color: var(--verde); }
+.sel-box { background: var(--claro); }
+
+/* pasos */
+.pasos { display: flex; align-items: center; gap: 8px; margin: 2px 4px 6px; }
+.pasos button { display: inline-flex; align-items: center; gap: 8px; border: none; background: transparent; color: var(--muted); font-family: inherit; font-weight: 500; font-size: 14px; padding: 4px; }
+.pasos button b { width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--seg); color: #0b3d33; font-size: 13px; }
+.pasos button.on { color: var(--fg); } .pasos button.on b { background: var(--verde); color: #fff; }
+.pasos button:disabled { opacity: .55; }
+.pasos i { flex: 1; height: 2px; background: var(--line); border-radius: 1px; }
+.pasos-ayuda { padding-left: 20px; margin: 8px 0; } .pasos-ayuda li { margin: 6px 0; line-height: 1.5; font-size: 13px; }
+
+/* barra de acciones del paso 2 */
+.accion { position: fixed; left: 0; right: 0; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom)); z-index: 12; background: var(--card); border-top: 1px solid var(--line); padding: 8px 14px 10px; box-shadow: 0 -4px 14px rgba(0,0,0,.08); }
+.accion .resumen { text-align: center; margin-bottom: 4px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.accion .botones { display: grid; grid-template-columns: 1fr 1.25fr; gap: 10px; max-width: 680px; margin: 0 auto; }
+.accion .btn { margin: 0; min-height: 48px; padding: 8px 10px; font-size: 14.5px; }
+
+/* barra de navegación inferior */
+.nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 14; display: flex; background: var(--card); border-top: 1px solid var(--line); padding: 8px 12px calc(env(safe-area-inset-bottom) + 8px); height: calc(var(--nav-h) + env(safe-area-inset-bottom)); }
+.nav button { flex: 1; border: none; background: transparent; display: flex; flex-direction: column; align-items: center; gap: 3px; font-family: inherit; font-size: 12px; font-weight: 500; color: var(--muted); }
+.nav .pil { width: 64px; height: 32px; border-radius: 16px; display: flex; align-items: center; justify-content: center; transition: background .2s; }
+.nav button.on { color: var(--fg); } .nav button.on .pil { background: var(--seg); color: #0b3d33; }
+@media (prefers-color-scheme: dark) { .nav button.on .pil { color: var(--fg); } }
+
+/* editor */
+.lienzo-wrap { border-radius: 20px; border-color: var(--line); }
+.slider-row { grid-template-columns: 96px 1fr 50px; }
+.fila { margin: 12px 0; }
+
+/* Mis stickers y ajustes */
+.paq { border: 1px solid var(--line); box-shadow: none; border-radius: 18px; }
+.paq .ic { color: var(--muted); }
+.paq-cab img { border-radius: 14px; }
+.grilla button { border-radius: 16px; }
+.hoja { border-radius: 24px 24px 0 0; font-family: inherit; }
+.hoja .btn, .hoja .btn-sec { font-family: inherit; font-weight: 500; }
+.hoja .btn { background: var(--verde); } .hoja .btn-sec { border-color: var(--verde); color: var(--verde); } .hoja .btn-sec.acento { background: var(--claro); }
+.hoja .btn-sec.peligro { color: var(--err); border-color: var(--err); }
+.hoja ul, .hoja ol { text-align: left; }
+.legal { margin: 10px 0 6px; }
+.firma { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--verde); font-weight: 700; font-size: 14px; }
+.firma .ic { width: 20px; height: 20px; }
+#segIdioma { margin-top: 10px; }
+.progreso .caja { border-radius: 22px; }
+.toast { bottom: calc(env(safe-area-inset-bottom) + var(--nav-h) + 20px); font-family: inherit; }
+body.con-accion .toast { bottom: calc(env(safe-area-inset-bottom) + var(--nav-h) + 110px); }
