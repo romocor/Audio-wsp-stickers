@@ -96,7 +96,7 @@ details summary { cursor: pointer; color: var(--verde); font-weight: 500; margin
 .hoja ul, .hoja ol { text-align: left; }
 .legal { margin: 10px 0 6px; }
 .firma { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--verde); font-weight: 700; font-size: 14px; }
-.firma .ic { width: 20px; height: 20px; }
+.firma .orb { width: 30px; height: 24px; color: var(--verde); --orb-linea: var(--card); flex: none; }
 #segIdioma { margin-top: 10px; }
 .progreso .caja { border-radius: 22px; }
 .toast { bottom: calc(env(safe-area-inset-bottom) + var(--nav-h) + 20px); font-family: inherit; }
