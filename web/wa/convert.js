@@ -14,6 +14,8 @@
   const MAX_AUDIO_BYTES = 1_000_000;   // límite de WhatsApp Web para el audio del sticker
   const SAMPLE_RATE = 48000;
   const CAPTURE_MEM_BYTES = 110e6;     // memoria máxima para los cuadros capturados (10 s a 30 fps caben a 512 px)
+  // Modo paquete: memoria para cuadros comprimidos (~60 KB c/u) → hasta ~3000 cuadros.
+  const CAPTURE_MEM_PACK = 180e6;
   const ALL_SIDES = [512, 448, 384, 320, 256, 224, 192, 160, 128, 96, 64];
   let SIDES = ALL_SIDES;
   function applyConfig() {
@@ -21,7 +23,7 @@
     SAFE_BYTES = Math.round(MAX_STICKER_BYTES * 0.9);
     SIDES = PACK() ? [512] : ALL_SIDES;
   }
-  const FPS_LIST = [30, 25, 20, 15, 12, 10, 8, 6, 5];
+  const FPS_LIST = [30, 25, 24, 20, 15, 12, 10, 8, 6, 5];
   const Q_MIN = 0.15;
   // Calidad WebP por lado: con menos píxeles conviene comprimir menos.
   const Q_BY_SIDE = { 512: 0.75, 448: 0.7, 384: 0.65, 320: 0.6, 256: 0.55, 224: 0.55, 192: 0.5, 160: 0.5, 128: 0.45, 96: 0.45, 64: 0.4 };
@@ -29,7 +31,7 @@
   // Preferencia para la opción automática: la fluidez pesa más que la resolución (en pantalla un
   // sticker es pequeño), pero sin bajar de ~160 px salvo que no quede otra.
   // Más de 20 fps casi no suma (solo desempata); bajar de 192 px penaliza.
-  const FPS_SCORE = { 30: 101, 25: 100.5, 20: 100, 15: 80, 12: 55, 10: 40, 8: 25, 6: 12, 5: 5 };
+  const FPS_SCORE = { 30: 101, 25: 100.5, 24: 100.4, 20: 100, 15: 80, 12: 55, 10: 40, 8: 25, 6: 12, 5: 5 };
   function score(side, fps) {
     return (FPS_SCORE[fps] || 0) + (40 * side) / 512 - (side < 192 ? (192 - side) / 3 : 0);
   }
@@ -146,6 +148,8 @@
     }
   }
 
+  function closeImg(b) { if (b && typeof b.close === "function") b.close(); }
+
   function makeSnapper(side, mode) {
     const canvas = new OffscreenCanvas(side, side);
     const ctx = canvas.getContext("2d");
@@ -156,7 +160,10 @@
       fpCtx.clearRect(0, 0, 32, 32);
       fpCtx.drawImage(canvas, 0, 0, 32, 32);
       const fp = fpCtx.getImageData(0, 0, 32, 32).data;
-      return { bmpPromise: createImageBitmap(canvas), fp, used: false };
+      // En modo paquete los cuadros se guardan comprimidos (WebP casi sin pérdida, ~50 KB en vez de
+      // 1 MB de píxeles): así caben 10 s a 30 fps sin agotar la memoria del teléfono.
+      const bmpPromise = PACK() ? canvas.convertToBlob({ type: "image/webp", quality: 0.92 }) : createImageBitmap(canvas);
+      return { bmpPromise, fp, used: false };
     };
   }
 
@@ -182,7 +189,7 @@
         v.pause();
         v.remove();
         if (err) {
-          for (const s of new Set(slots.filter(Boolean).concat(last ? [last] : []))) s.bmpPromise.then((b) => b.close());
+          for (const s of new Set(slots.filter(Boolean).concat(last ? [last] : []))) s.bmpPromise.then(closeImg);
           return reject(err);
         }
         while (next < n && last) slots[next++] = last;
@@ -200,7 +207,7 @@
         while (next < n && T[next] < mt - 1e-4) {
           if (last) { slots[next++] = last; last.used = true; } else { pendingFirst++; next++; }
         }
-        if (last && !last.used) last.bmpPromise.then((b) => b.close());
+        if (last && !last.used) last.bmpPromise.then(closeImg);
         last = snap(v);
         if (pendingFirst) { for (let i = 0; i < pendingFirst; i++) slots[i] = last; last.used = true; pendingFirst = 0; }
         if (onProgress && presented % 10 === 0) onProgress(`Leyendo cuadros ${next}/${n}`, next / n);
@@ -438,7 +445,15 @@
   // Codifica un cuadro como WebP estático y devuelve los sub-chunks de imagen (ALPH + VP8 / VP8L).
   async function encodeStaticFrame(bitmap, quality, canvas, ctx) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    if (bitmap instanceof Blob) {
+      const b = await createImageBitmap(bitmap);
+      ctx.drawImage(b, 0, 0, canvas.width, canvas.height);
+      b.close();
+    } else ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return canvasPayload(canvas, quality);
+  }
+
+  async function canvasPayload(canvas, quality) {
     const blob = await canvas.convertToBlob({ type: "image/webp", quality });
     if (blob.type !== "image/webp") throw new Error("Este navegador no puede generar WebP (devolvió " + blob.type + "). Usa Chrome o Edge.");
     const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -465,10 +480,12 @@
     const parts = [chunk("VP8X", vp8x), chunk("ANIM", anim)];
     for (const f of frames) {
       const hdr = new Uint8Array(16);
-      u24(hdr, 0, 0); u24(hdr, 3, 0);
-      u24(hdr, 6, side - 1); u24(hdr, 9, side - 1);
+      // Cuadro parcial (solo la zona que cambió) o completo.
+      const fx = f.x || 0, fy = f.y || 0, fw = f.w || side, fh = f.h || side;
+      u24(hdr, 0, fx >> 1); u24(hdr, 3, fy >> 1);
+      u24(hdr, 6, fw - 1); u24(hdr, 9, fh - 1);
       u24(hdr, 12, Math.max(1, Math.min(0xffffff, f.durationMs)));
-      hdr[15] = 0x02; // sin mezcla (cada cuadro reemplaza al anterior), sin descarte
+      hdr[15] = 0x02; // sin mezcla (el rectángulo reemplaza esos píxeles), sin descarte: lo demás queda
       parts.push(chunk("ANMF", concat([hdr, f.payload])));
     }
     if (exif) parts.push(chunk("EXIF", exif));
@@ -517,6 +534,107 @@
     return true;
   }
 
+
+  // ------------------------------------------------- cuadros parciales (solo lo que cambia)
+  // Un sticker animado WebP puede guardar en cada cuadro solo el rectángulo que cambió respecto
+  // al anterior; el resto de la imagen se mantiene. En videos con fondo quieto esto reduce mucho
+  // el peso y permite usar todos los fps del video dentro del límite de WhatsApp (500 KB).
+  const DIFF_TH = 10;      // diferencia mínima por canal (0-255) para considerar que un píxel cambió
+  const FULL_FRAC = 0.85;  // si cambia más que esto, se guarda el cuadro completo
+
+  async function framePixels(f, canvas, ctx, side) {
+    ctx.clearRect(0, 0, side, side);
+    if (f.bmp instanceof Blob) { const b = await createImageBitmap(f.bmp); ctx.drawImage(b, 0, 0, side, side); b.close(); }
+    else ctx.drawImage(f.bmp, 0, 0, side, side);
+    return ctx.getImageData(0, 0, side, side).data;
+  }
+
+  // Rectángulo (alineado a pares, como exige WebP) donde cur difiere de ref; null si no cambia nada.
+  function diffRect(cur, ref, side) {
+    let x0 = side, y0 = side, x1 = -1, y1 = -1;
+    for (let y = 0; y < side; y++) {
+      let row = y * side * 4;
+      for (let x = 0; x < side; x++, row += 4) {
+        if (Math.abs(cur[row] - ref[row]) > DIFF_TH || Math.abs(cur[row + 1] - ref[row + 1]) > DIFF_TH ||
+            Math.abs(cur[row + 2] - ref[row + 2]) > DIFF_TH || Math.abs(cur[row + 3] - ref[row + 3]) > DIFF_TH) {
+          if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        }
+      }
+    }
+    if (x1 < 0) return null;
+    x0 = Math.max(0, x0 - 2) & ~1; y0 = Math.max(0, y0 - 2) & ~1;
+    x1 = Math.min(side - 1, x1 + 2); y1 = Math.min(side - 1, y1 + 2);
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if (w * h >= FULL_FRAC * side * side) return { x: 0, y: 0, w: side, h: side };
+    return { x: x0, y: y0, w, h };
+  }
+
+  function copyRect(dst, src, r, side) {
+    for (let y = r.y; y < r.y + r.h; y++) {
+      const a = (y * side + r.x) * 4;
+      dst.set(src.subarray(a, a + r.w * 4), a);
+    }
+  }
+
+  async function encodeRect(srcCanvas, r, q) {
+    const c = new OffscreenCanvas(r.w, r.h);
+    const cx = c.getContext("2d");
+    cx.drawImage(srcCanvas, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+    return canvasPayload(c, q);
+  }
+
+  async function encodeDeltaFrames(frames, p, q, side, out, rects, { onProgress, signal, fps }) {
+    const full = new OffscreenCanvas(side, side);
+    const fctx = full.getContext("2d", { willReadFrequently: true });
+    let ref = null, prevF = null;
+    for (let k = 0; k < p.length; k++) {
+      checkAbort(signal);
+      const f = frames[p[k].idx];
+      const prev = out[out.length - 1];
+      if (prev && prevF && (f === prevF || sameBytes(f.fp, prevF.fp))) { prev.durationMs += p[k].durationMs; continue; }
+      prevF = f;
+      const cur = await framePixels(f, full, fctx, side);
+      let r;
+      if (!ref) { r = { x: 0, y: 0, w: side, h: side }; ref = new Uint8ClampedArray(cur); }
+      else {
+        r = rects.has(k) ? rects.get(k) : diffRect(cur, ref, side);
+        if (r) copyRect(ref, cur, r, side);
+      }
+      rects.set(k, r);
+      if (!r) { prev.durationMs += p[k].durationMs; continue; }
+      const enc = await encodeRect(full, r, q);
+      out.push({ payload: enc.payload, hasAlpha: enc.hasAlpha, durationMs: p[k].durationMs, ...r });
+      if (onProgress && k % 10 === 0) onProgress(`Codificando (${side} px, ${fps} fps, calidad ${Math.round(q * 100)}) ${k + 1}/${p.length}`, (k + 1) / p.length);
+    }
+  }
+
+  // Estimación barata (con las huellas de 32×32) de qué fracción de cada cuadro cambia.
+  function changedArea(frames, p) {
+    const S = 32, TH = 6;
+    let ref = null, sum = 0, prevF = null;
+    for (let k = 0; k < p.length; k++) {
+      const f = frames[p[k].idx];
+      if (prevF && (f === prevF || sameBytes(f.fp, prevF.fp))) continue;
+      prevF = f;
+      if (!ref) { ref = new Uint8ClampedArray(f.fp); sum += 1; continue; }
+      let x0 = S, y0 = S, x1 = -1, y1 = -1;
+      for (let i = 0; i < S * S; i++) {
+        const a = i * 4;
+        if (Math.abs(f.fp[a] - ref[a]) > TH || Math.abs(f.fp[a + 1] - ref[a + 1]) > TH || Math.abs(f.fp[a + 2] - ref[a + 2]) > TH || Math.abs(f.fp[a + 3] - ref[a + 3]) > TH) {
+          const x = i % S, y = (i / S) | 0;
+          if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        }
+      }
+      if (x1 < 0) continue;
+      x0 = Math.max(0, x0 - 1); y0 = Math.max(0, y0 - 1); x1 = Math.min(S - 1, x1 + 1); y1 = Math.min(S - 1, y1 + 1);
+      let frac = ((x1 - x0 + 1) * (y1 - y0 + 1)) / (S * S);
+      if (frac >= FULL_FRAC) frac = 1;
+      sum += frac;
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const a = (y * S + x) * 4; ref[a] = f.fp[a]; ref[a + 1] = f.fp[a + 1]; ref[a + 2] = f.fp[a + 2]; ref[a + 3] = f.fp[a + 3]; }
+    }
+    return sum;
+  }
+
   // Elige qué cuadros capturados usar para un fps y cuánto dura cada uno.
   function plan(nCaptured, dur, fps, captureFps) {
     const totalMs = Math.round(dur * 1000);
@@ -533,17 +651,20 @@
 
   // Codifica el sticker para un lado y fps dados. Empieza con la calidad del lado y la baja
   // solo si hace falta para no pasar de 1 MB.
-  async function encodeWebp(an, side, fps, exifMeta, { onProgress, signal, syncMs = 0, still = false }) {
+  async function encodeWebp(an, side, fps, exifMeta, { onProgress, signal, syncMs = 0, still = false, qHint = null }) {
     const { frames, dur, captureFps } = an;
     const canvas = new OffscreenCanvas(side, side);
     const ctx = canvas.getContext("2d");
     const p = plan(frames.length, dur, fps, captureFps);
-    const qStart = Q_BY_SIDE[side] || 0.5;
+    // Si el análisis ya estimó la calidad que cabe, se empieza un poco por encima (sin pasar la del lado).
+    const qSide = Q_BY_SIDE[side] || 0.5;
+    const qStart = qHint != null ? Math.min(qSide, +(qHint + 0.05).toFixed(2)) : qSide;
     const qList = [];
     for (let q = qStart; q >= Q_MIN - 1e-9; q -= 0.1) qList.push(+q.toFixed(2));
     if (qList[qList.length - 1] > Q_MIN) qList.push(Q_MIN);
     const attempts = [];
     let best = null;
+    const rects = new Map(); // zonas que cambian por cuadro (no dependen de la calidad: se calculan una vez)
     for (let i = 0; i < qList.length; i++) {
       const q = qList[i];
       // Con la muestra del análisis se salta directo a una calidad que probablemente quepa.
@@ -554,7 +675,9 @@
       const cache = new Map();
       const out = [];
       let prevF = null;
-      for (let k = 0; k < p.length; k++) {
+      if (PACK() && !still) {
+        await encodeDeltaFrames(frames, p, q, side, out, rects, { onProgress, signal, fps });
+      } else for (let k = 0; k < p.length; k++) {
         checkAbort(signal);
         const f = frames[p[k].idx];
         const prev = out[out.length - 1];
@@ -858,8 +981,9 @@
 
     let captureFps = captureFpsFor(dur);
     if (PACK()) {
-      // El paquete exige 512 px: se baja la fluidez de captura para que quepa en memoria.
-      const maxSlots = Math.floor(CAPTURE_MEM_BYTES / (4 * SIDE * SIDE));
+      // El paquete exige 512 px; los cuadros van comprimidos, así que se captura con toda la fluidez
+      // del video (hasta 30 fps) y solo se limita el número de cuadros por seguridad.
+      const maxSlots = Math.floor(CAPTURE_MEM_PACK / 60e3);
       captureFps = FPS_LIST.find((f) => f <= captureFps && Math.ceil(capDur * f) <= maxSlots) || FPS_LIST[FPS_LIST.length - 1];
     }
     const slots = Math.ceil(capDur * captureFps);
@@ -876,7 +1000,7 @@
     const sides = SIDES.filter((x) => x <= captureSide);
     const fpsList = FPS_LIST.filter((x) => x <= captureFps);
     // Cuadros distintos para cada fps (los repetidos se fusionan y casi no pesan).
-    const distinct = {};
+    const distinct = {}, effective = {};
     for (const f of fpsList) {
       const p = plan(frames.length, dur, f, captureFps);
       let d = 0;
@@ -885,6 +1009,8 @@
         if (!b || (a !== b && !sameBytes(a.fp, b.fp))) d++;
       }
       distinct[f] = d;
+      // Con cuadros parciales lo que pesa es el área que cambia, no el número de cuadros.
+      if (PACK()) effective[f] = changedArea(frames, p);
     }
     // Muestra: hasta 24 cuadros distintos repartidos por el tramo, con un desplazamiento
     // irregular para no coincidir con contenidos que se repiten en ciclos (p. ej. cada segundo).
@@ -911,17 +1037,33 @@
     for (const side of SIDES) for (const fps of FPS_LIST) {
       if (!sampleBytes[side] || distinct[fps] == null) { cells.push({ side, fps, estado: "fuera" }); continue; }
       const n = distinct[fps];
-      const est = (sampleBytes[side][Q_BY_SIDE[side]] + overhead) * n + 400;
-      const estMin = (sampleBytes[side][Q_MIN] + overhead) * n + 400;
+      const eff = effective[fps] != null ? effective[fps] : n;
+      const est = sampleBytes[side][Q_BY_SIDE[side]] * eff + overhead * n + 400;
+      const estMin = sampleBytes[side][Q_MIN] * eff + overhead * n + 400;
       const estado = est <= SAFE_BYTES ? "ok" : estMin <= SAFE_BYTES ? "baja" : "no";
       cells.push({ side, fps, est: Math.round(est), estMin: Math.round(estMin), estado, score: score(side, fps) });
     }
+    // Calidad más alta (entre la inicial y la mínima) con la que se estima que cabe cada celda.
+    for (const c of cells) {
+      if (c.estado === "fuera" || c.estado === "no") continue;
+      const qs = Q_BY_SIDE[c.side];
+      let qf = Q_MIN;
+      for (let q = qs; q >= Q_MIN - 1e-9; q -= 0.05) {
+        const eff = effective[c.fps] != null ? effective[c.fps] : distinct[c.fps];
+        if (sampleAvg({ sampleBytes }, c.side, +q.toFixed(2)) * eff + overhead * distinct[c.fps] + 400 <= SAFE_BYTES) { qf = +q.toFixed(2); break; }
+      }
+      c.q = qf;
+      // Paquete (512 px fijos): la fluidez manda. Se acepta bajar la calidad antes que los fps,
+      // pero por debajo de 0,30 la imagen se ve en bloques y se penaliza.
+      if (PACK()) c.score = (FPS_SCORE[c.fps] || 0) + 20 * qf - (qf < 0.3 ? (0.3 - qf) * 200 : 0);
+    }
     const pick = (st) => cells.filter((c) => c.estado === st).sort((x, y) => y.score - x.score)[0];
-    const auto = pick("ok") || pick("baja") || null;
-    const an = { ...base, frames, captureFps, captureSide, sampleBytes, distinct, cells, auto, ms: Math.round(performance.now() - t0) };
+    const pickAny = () => cells.filter((c) => c.estado === "ok" || c.estado === "baja").sort((x, y) => y.score - x.score)[0];
+    const auto = (PACK() ? pickAny() : pick("ok") || pick("baja")) || null;
+    const an = { ...base, frames, captureFps, captureSide, sampleBytes, distinct, effective, cells, auto, ms: Math.round(performance.now() - t0) };
     log("info", "analizar:resultado", {
       ms: an.ms, captureFps, captureSide, distintos: distinct, muestra: M,
-      auto: auto && { side: auto.side, fps: auto.fps, est: auto.est, estado: auto.estado },
+      auto: auto && { side: auto.side, fps: auto.fps, est: auto.est, estado: auto.estado, calidad: auto.q },
       caben: cells.filter((c) => c.estado === "ok").length, conMenosCalidad: cells.filter((c) => c.estado === "baja").length,
     });
     prog("Opciones listas", 1);
@@ -967,7 +1109,7 @@
     if (!oggCheck.ok) throw new Error("El audio generado no se puede reproducir: " + oggCheck.error);
 
     const exifMeta = await stickerMeta({ packName, publisher, soundSha });
-    const w = await encodeWebp(an, side, fps, exifMeta, { onProgress: prog, signal, syncMs, still });
+    const w = await encodeWebp(an, side, fps, exifMeta, { onProgress: prog, signal, syncMs, still, qHint: cell && cell.q != null ? cell.q : null });
     const info = {
       tipo: an.visual.kind, ajuste: an.fit,
       duracion: dur, duracionAudio: A.dur, segundosAudio: Math.max(1, Math.round(A.dur)),
