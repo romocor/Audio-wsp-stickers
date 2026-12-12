@@ -217,7 +217,8 @@
       v.addEventListener("ended", () => finish(), { once: true });
       seek(v, t0).then(() => {
         v.requestVideoFrameCallback(cb);
-        v.playbackRate = 1;
+        // Modo paquete: se reproduce más rápido para no esperar el tramo completo en tiempo real.
+        v.playbackRate = PLAY_RATE();
         return v.play();
       }).catch((e) => finish(e));
     });
@@ -244,8 +245,223 @@
 
   // Por defecto se salta cuadro por cuadro: es más lento pero exacto (cada instante recibe su cuadro).
   // La reproducción queda como respaldo si un salto se atasca.
-  async function captureFrames(file, start, dur, fps, side, mode, onProgress, signal, method = "saltos") {
+
+  // ---------------------------------------------------------------- captura rápida (WebCodecs)
+  // Lee el MP4 directamente (lector propio de cajas «moov/trak/stbl») y decodifica solo el tramo con
+  // VideoDecoder, más rápido que reproducir en tiempo real. Si algo no se puede (otro contenedor,
+  // códec no admitido, MP4 fragmentado), lanza un error y se usa la reproducción como respaldo.
+  async function leerCajas(file, inicio, fin) {
+    const out = [];
+    let pos = inicio;
+    while (pos + 8 <= fin) {
+      const h = new DataView(await file.slice(pos, pos + 16).arrayBuffer());
+      let size = h.getUint32(0); const type = String.fromCharCode(h.getUint8(4), h.getUint8(5), h.getUint8(6), h.getUint8(7));
+      let hdr = 8;
+      if (size === 1) { size = Number(h.getBigUint64(8)); hdr = 16; } else if (size === 0) size = fin - pos;
+      if (size < hdr) break;
+      out.push({ type, start: pos, hdr, size });
+      pos += size;
+    }
+    return out;
+  }
+  function hijos(dv, inicio, fin) {
+    const out = [];
+    let pos = inicio;
+    while (pos + 8 <= fin) {
+      let size = dv.getUint32(pos); const type = String.fromCharCode(dv.getUint8(pos + 4), dv.getUint8(pos + 5), dv.getUint8(pos + 6), dv.getUint8(pos + 7));
+      let hdr = 8;
+      if (size === 1) { size = Number(dv.getBigUint64(pos + 8)); hdr = 16; } else if (size === 0) size = fin - pos;
+      if (size < hdr || pos + size > fin) break;
+      out.push({ type, s: pos + hdr, e: pos + size });
+      pos += size;
+    }
+    return out;
+  }
+  const caja = (dv, b, ...ruta) => { let cur = b; for (const t of ruta) { cur = hijos(dv, cur.s, cur.e).find((x) => x.type === t); if (!cur) return null; } return cur; };
+  const hex2 = (n) => n.toString(16).padStart(2, "0");
+
+  function codecHevc(dv, o) {
+    // hvcC: perfil, banderas de compatibilidad, nivel y restricciones → "hvc1.1.6.L93.B0"
+    const b1 = dv.getUint8(o + 1);
+    const space = ["", "A", "B", "C"][b1 >> 6], tier = (b1 >> 5) & 1, prof = b1 & 31;
+    let compat = dv.getUint32(o + 2), rev = 0;
+    for (let i = 0; i < 32; i++) { rev = (rev << 1) | (compat & 1); compat >>>= 1; }
+    const level = dv.getUint8(o + 12);
+    const cons = []; for (let i = 0; i < 6; i++) cons.push(dv.getUint8(o + 6 + i));
+    while (cons.length && cons[cons.length - 1] === 0) cons.pop();
+    return `hvc1.${space}${prof}.${(rev >>> 0).toString(16)}.${tier ? "H" : "L"}${level}${cons.map((c) => "." + c.toString(16).toUpperCase()).join("")}`;
+  }
+
+  async function leerMp4(file) {
+    const top = await leerCajas(file, 0, file.size);
+    if (top.some((b) => b.type === "moof")) throw new Error("MP4 fragmentado");
+    const mv = top.find((b) => b.type === "moov");
+    if (!mv || mv.size > 64e6) throw new Error("sin moov");
+    const buf = await file.slice(mv.start, mv.start + mv.size).arrayBuffer();
+    const dv = new DataView(buf);
+    const moov = { s: mv.hdr, e: mv.size };
+    const mvhd = caja(dv, moov, "mvhd");
+    const movieTs = mvhd ? dv.getUint32(mvhd.s + (dv.getUint8(mvhd.s) === 1 ? 20 : 12)) : 1000;
+    for (const trak of hijos(dv, moov.s, moov.e).filter((x) => x.type === "trak")) {
+      const hdlr = caja(dv, trak, "mdia", "hdlr");
+      if (!hdlr || String.fromCharCode(...new Uint8Array(buf, hdlr.s + 8, 4)) !== "vide") continue;
+      const mdhd = caja(dv, trak, "mdia", "mdhd");
+      const ts = dv.getUint32(mdhd.s + (dv.getUint8(mdhd.s) === 1 ? 20 : 12));
+      // Rotación (matriz de tkhd): los celulares guardan el video acostado y lo marcan como girado.
+      const tkhd = caja(dv, trak, "tkhd");
+      const mo = tkhd.s + (dv.getUint8(tkhd.s) === 1 ? 52 : 40);
+      const a = dv.getInt32(mo) / 65536, b = dv.getInt32(mo + 4) / 65536;
+      const rot = ((Math.round((Math.atan2(b, a) * 180) / Math.PI) % 360) + 360) % 360;
+      // Lista de edición: desplazamiento del primer cuadro.
+      let shift = 0;
+      const elst = caja(dv, trak, "edts", "elst");
+      if (elst) {
+        const v1 = dv.getUint8(elst.s) === 1, n = dv.getUint32(elst.s + 4);
+        let o = elst.s + 8, vacio = 0;
+        for (let i = 0; i < n; i++) {
+          const dur = v1 ? Number(dv.getBigUint64(o)) : dv.getUint32(o);
+          const mt = v1 ? Number(dv.getBigInt64(o + 8)) : dv.getInt32(o + 4);
+          o += v1 ? 20 : 12;
+          if (mt === -1) { vacio += dur / movieTs; continue; }
+          shift = mt / ts - vacio; break;
+        }
+      }
+      const stbl = caja(dv, trak, "mdia", "minf", "stbl");
+      const stsd = caja(dv, stbl, "stsd");
+      const ent = hijos(dv, stsd.s + 8, stsd.e)[0];
+      let codec, desc;
+      const sub = hijos(dv, ent.s + 78, ent.e);
+      if (/^avc[13]$/.test(ent.type)) {
+        const c = sub.find((x) => x.type === "avcC"); if (!c) throw new Error("sin avcC");
+        codec = "avc1." + hex2(dv.getUint8(c.s + 1)) + hex2(dv.getUint8(c.s + 2)) + hex2(dv.getUint8(c.s + 3));
+        desc = new Uint8Array(buf.slice(c.s, c.e));
+      } else if (/^(hvc1|hev1)$/.test(ent.type)) {
+        const c = sub.find((x) => x.type === "hvcC"); if (!c) throw new Error("sin hvcC");
+        codec = codecHevc(dv, c.s); desc = new Uint8Array(buf.slice(c.s, c.e));
+      } else throw new Error("códec " + ent.type);
+      const width = dv.getUint16(ent.s + 24), height = dv.getUint16(ent.s + 26);
+      // Tabla de muestras.
+      const t = (n) => caja(dv, stbl, n);
+      const stsz = t("stsz"), stsc = t("stsc"), stco = t("stco") || t("co64"), stts = t("stts"), stss = t("stss"), ctts = t("ctts");
+      const N = dv.getUint32(stsz.s + 8), fijo = dv.getUint32(stsz.s + 4);
+      const size = new Uint32Array(N);
+      for (let i = 0; i < N; i++) size[i] = fijo || dv.getUint32(stsz.s + 12 + 4 * i);
+      const co64 = !t("stco"), nCh = dv.getUint32(stco.s + 4);
+      const chunkOff = (i) => (co64 ? Number(dv.getBigUint64(stco.s + 8 + 8 * i)) : dv.getUint32(stco.s + 8 + 4 * i));
+      const off = new Float64Array(N);
+      const nSc = dv.getUint32(stsc.s + 4);
+      let si = 0;
+      for (let e = 0; e < nSc; e++) {
+        const first = dv.getUint32(stsc.s + 8 + 12 * e) - 1, per = dv.getUint32(stsc.s + 12 + 12 * e);
+        const next = e + 1 < nSc ? dv.getUint32(stsc.s + 8 + 12 * (e + 1)) - 1 : nCh;
+        for (let ch = first; ch < next && si < N; ch++) { let o = chunkOff(ch); for (let k = 0; k < per && si < N; k++) { off[si] = o; o += size[si]; si++; } }
+      }
+      const dts = new Float64Array(N);
+      { let i = 0, d = 0; const n = dv.getUint32(stts.s + 4); for (let e = 0; e < n; e++) { const c = dv.getUint32(stts.s + 8 + 8 * e), dl = dv.getUint32(stts.s + 12 + 8 * e); for (let k = 0; k < c && i < N; k++) { dts[i++] = d; d += dl; } } }
+      const pts = new Float64Array(N);
+      for (let i = 0; i < N; i++) pts[i] = dts[i];
+      if (ctts) { const v1 = dv.getUint8(ctts.s) === 1; let i = 0; const n = dv.getUint32(ctts.s + 4); for (let e = 0; e < n; e++) { const c = dv.getUint32(ctts.s + 8 + 8 * e), o = v1 ? dv.getInt32(ctts.s + 12 + 8 * e) : dv.getUint32(ctts.s + 12 + 8 * e); for (let k = 0; k < c && i < N; k++) pts[i++] += o; } }
+      const key = new Uint8Array(N);
+      if (stss) { const n = dv.getUint32(stss.s + 4); for (let e = 0; e < n; e++) key[dv.getUint32(stss.s + 8 + 4 * e) - 1] = 1; } else key.fill(1);
+      const ptsS = Array.from(pts, (x) => x / ts - shift);
+      return { codec, desc, width, height, rot, N, size, off, ptsS, key };
+    }
+    throw new Error("sin pista de video");
+  }
+
+  async function captureByDecoding(file, start, dur, fps, side, mode, onProgress, signal) {
+    if (typeof VideoDecoder !== "function" || typeof EncodedVideoChunk !== "function") throw new Error("sin WebCodecs");
+    const m = await leerMp4(file);
+    const config = { codec: m.codec, description: m.desc, codedWidth: m.width, codedHeight: m.height, optimizeForLatency: false };
+    const sup = await VideoDecoder.isConfigSupported(config);
+    if (!sup.supported) throw new Error("códec no admitido: " + m.codec);
+    const t0 = Math.min(...m.ptsS) + start; // mismo criterio que <video>: el tiempo cuenta desde el primer cuadro
+    const n = Math.max(1, Math.round(dur * fps));
+    const T = Array.from({ length: n }, (_, k) => t0 + (k + 0.5) / fps);
+    const tEnd = t0 + dur;
+    // Desde el cuadro clave anterior al inicio hasta un poco después del final (por los cuadros B).
+    let first = 0;
+    for (let i = 0; i < m.N; i++) if (m.key[i] && m.ptsS[i] <= t0 + 1e-3) first = i;
+    let last = m.N - 1;
+    for (let i = first; i < m.N; i++) if (m.ptsS[i] > tEnd + 0.5) { last = i; break; }
+    const lo = m.off[first], hi = Math.max(...Array.from({ length: last - first + 1 }, (_, k) => m.off[first + k] + m.size[first + k]));
+    if (hi - lo > 300e6) throw new Error("tramo demasiado grande");
+    const datos = new Uint8Array(await file.slice(lo, hi).arrayBuffer());
+
+    // Rotación: se endereza en un lienzo intermedio antes de pasar al recortador.
+    const snap = makeSnapper(side, mode);
+    const giro = m.rot === 90 || m.rot === 270;
+    const rc = m.rot ? new OffscreenCanvas(giro ? m.height : m.width, giro ? m.width : m.height) : null;
+    const rctx = rc && rc.getContext("2d");
+    const tomar = (fr) => {
+      if (!rc) return snap(fr);
+      if (rc.width !== (giro ? fr.displayHeight : fr.displayWidth)) { rc.width = giro ? fr.displayHeight : fr.displayWidth; rc.height = giro ? fr.displayWidth : fr.displayHeight; }
+      rctx.save(); rctx.translate(rc.width / 2, rc.height / 2); rctx.rotate((m.rot * Math.PI) / 180);
+      rctx.drawImage(fr, -fr.displayWidth / 2, -fr.displayHeight / 2); rctx.restore();
+      return snap(rc);
+    };
+
+    const slots = new Array(n);
+    let next = 0, prev = null, prevSlot = null, presented = 0, error = null;
+    const asignar = (hasta) => {
+      // Los instantes anteriores a «hasta» corresponden al cuadro previo.
+      while (next < n && T[next] < hasta - 1e-4) {
+        if (!prevSlot) prevSlot = tomar(prev);
+        slots[next++] = prevSlot; prevSlot.used = true;
+      }
+    };
+    const dec = new VideoDecoder({
+      output: (fr) => {
+        presented++;
+        const p = fr.timestamp / 1e6;
+        if (prev) { if (next < n && T[next] < p - 1e-4) asignar(p); prev.close(); }
+        prev = fr; prevSlot = null;
+        if (onProgress && presented % 10 === 0) onProgress(`Leyendo cuadros ${next}/${n}`, next / n);
+      },
+      error: (e) => { error = e; },
+    });
+    dec.configure(config);
+    try {
+      for (let i = first; i <= last; i++) {
+        checkAbort(signal);
+        if (error) throw error;
+        const o = m.off[i] - lo;
+        dec.decode(new EncodedVideoChunk({ type: m.key[i] ? "key" : "delta", timestamp: Math.round(m.ptsS[i] * 1e6), data: datos.subarray(o, o + m.size[i]) }));
+        while (dec.decodeQueueSize > 24) await sleep(4);
+      }
+      await dec.flush();
+      if (error) throw error;
+      if (prev) { asignar(Infinity); prev.close(); prev = null; }
+      if (next < n || !slots[0]) throw new Error("faltan cuadros");
+      return { slots, presented };
+    } catch (e) {
+      try { if (prev) prev.close(); } catch (_) {}
+      for (const s of new Set(slots.filter(Boolean))) s.bmpPromise.then(closeImg);
+      throw e;
+    } finally {
+      try { dec.close(); } catch (_) {}
+    }
+  }
+
+  // Saltar cuadro por cuadro obliga a decodificar desde el último cuadro clave en cada salto: con
+  // videos de celular (un cuadro clave cada 1-2 s) un tramo de 8 s a 30 fps tardaba ~40 s. En modo
+  // paquete se reproduce (≈ 8 s para 8 s de video) y los saltos quedan de respaldo.
+  // A 1x llegan todos los cuadros; a otras velocidades la pantalla descarta algunos (se nota a saltos).
+  const PLAY_RATE = () => (WAAS.config && +WAAS.config.velocidad) || 1;
+  async function captureFrames(file, start, dur, fps, side, mode, onProgress, signal, method = PACK() ? "reproduccion" : "saltos") {
     const t0 = performance.now();
+    if (PACK() && !(WAAS.config && WAAS.config.sinDecodificador)) {
+      try {
+        const res = await captureByDecoding(file, start, dur, fps, side, mode, onProgress, signal);
+        const frames = [], cache = new Map();
+        for (const s of res.slots) { if (!cache.has(s)) cache.set(s, { bmp: await s.bmpPromise, fp: s.fp }); frames.push(cache.get(s)); }
+        log("info", "video:cuadros", { metodo: "decodificador", cuadros: frames.length, distintos: cache.size, decodificados: res.presented, fpsCaptura: fps, ms: Math.round(performance.now() - t0) });
+        return frames;
+      } catch (e) {
+        if (e && e.name === "AbortError") throw e;
+        log("info", "video:decodificador-no", { motivo: String((e && e.message) || e) });
+      }
+    }
     let v = await loadVideo(file);
     try {
       if (!v.videoWidth || !v.videoHeight) throw new Error("El video no tiene imagen (¿es solo audio?)");
@@ -583,29 +799,130 @@
     return canvasPayload(c, q);
   }
 
-  async function encodeDeltaFrames(frames, p, q, side, out, rects, { onProgress, signal, fps }) {
+  // Codifica con cuadros parciales. Hasta ENC_PARALELO cuadros se comprimen a la vez (el navegador
+  // usa otros núcleos) y, si a mitad de camino se ve que no va a caber, se corta para no perder tiempo.
+  const ENC_PARALELO = 4;
+  async function encodeDeltaFrames(frames, p, q, side, rects, { onProgress, signal, fps, limite = Infinity }) {
     const full = new OffscreenCanvas(side, side);
     const fctx = full.getContext("2d", { willReadFrequently: true });
-    let ref = null, prevF = null;
+    const out = [], pend = [];
+    let ref = null, prevF = null, bytes = 0, hechos = 0, b0 = 0;
+    const cerrar = async () => {
+      const it = pend.shift();
+      const enc = await it.promesa;
+      it.fila.payload = enc.payload; it.fila.hasAlpha = enc.hasAlpha;
+      bytes += enc.payload.length + 24;
+      if (it.k === 0) b0 = enc.payload.length + 24; // el primer cuadro es completo: no se proyecta
+      hechos = it.k + 1;
+    };
     for (let k = 0; k < p.length; k++) {
       checkAbort(signal);
       const f = frames[p[k].idx];
       const prev = out[out.length - 1];
       if (prev && prevF && (f === prevF || sameBytes(f.fp, prevF.fp))) { prev.durationMs += p[k].durationMs; continue; }
       prevF = f;
-      const cur = await framePixels(f, full, fctx, side);
       let r;
-      if (!ref) { r = { x: 0, y: 0, w: side, h: side }; ref = new Uint8ClampedArray(cur); }
-      else {
-        r = rects.has(k) ? rects.get(k) : diffRect(cur, ref, side);
-        if (r) copyRect(ref, cur, r, side);
+      if (rects.has(k)) {
+        // Ya se conoce la zona que cambia: basta dibujar el cuadro, sin leer píxeles ni comparar.
+        r = rects.get(k);
+        if (r) await drawFrameTo(f, full, fctx, side);
+      } else {
+        const cur = await framePixels(f, full, fctx, side);
+        if (!ref) { r = { x: 0, y: 0, w: side, h: side }; ref = new Uint8ClampedArray(cur); }
+        else { r = diffRect(cur, ref, side); if (r) copyRect(ref, cur, r, side); }
+        rects.set(k, r);
       }
-      rects.set(k, r);
       if (!r) { prev.durationMs += p[k].durationMs; continue; }
-      const enc = await encodeRect(full, r, q);
-      out.push({ payload: enc.payload, hasAlpha: enc.hasAlpha, durationMs: p[k].durationMs, ...r });
+      const c = new OffscreenCanvas(r.w, r.h);
+      c.getContext("2d").drawImage(full, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+      const fila = { payload: null, hasAlpha: false, durationMs: p[k].durationMs, ...r };
+      out.push(fila);
+      pend.push({ k, fila, promesa: canvasPayload(c, q) });
+      if (pend.length >= ENC_PARALELO) await cerrar();
+      // Corte temprano: ya pasó el límite, o la proyección (después del 20 %) lo supera con holgura.
+      const frac = hechos / p.length;
+      const proy = hechos > 1 ? b0 + ((bytes - b0) * (p.length - 1)) / (hechos - 1) : bytes;
+      if (bytes > limite || (frac >= 0.2 && proy > limite * 1.1)) {
+        await Promise.allSettled(pend.map((x) => x.promesa));
+        rects.clear(); // incompletas: la próxima pasada las recalcula desde el primer cuadro
+        return { out, cortado: true, bytes, proy, frac: Math.max(frac, 1e-3) };
+      }
       if (onProgress && k % 10 === 0) onProgress(`Codificando (${side} px, ${fps} fps, calidad ${Math.round(q * 100)}) ${k + 1}/${p.length}`, (k + 1) / p.length);
     }
+    while (pend.length) await cerrar();
+    return { out, cortado: false, bytes, frac: 1 };
+  }
+
+  async function drawFrameTo(f, canvas, ctx, side) {
+    ctx.clearRect(0, 0, side, side);
+    if (f.bmp instanceof Blob) { const b = await createImageBitmap(f.bmp); ctx.drawImage(b, 0, 0, side, side); b.close(); }
+    else ctx.drawImage(f.bmp, 0, 0, side, side);
+  }
+
+  // Modo paquete: busca la combinación (fps, calidad) más fluida que quepa en 500 KB. Nunca falla:
+  // si no cabe, corrige la estimación con lo que realmente pesó y prueba la siguiente opción
+  // (menos calidad y, si hace falta, menos fps) hasta llegar a 5 fps con la calidad mínima.
+  async function encodePack(an, side, fps0, q0, exifMeta, { onProgress, signal, syncMs = 0 }) {
+    const { frames, dur, captureFps } = an;
+    const fpsList = FPS_LIST.filter((f) => f <= captureFps);
+    const eff = (f) => (an.effective && an.effective[f]) || (an.distinct && an.distinct[f]) || dur * f;
+    const qs = [0.75, 0.65, 0.55, 0.45, 0.35, 0.3, 0.25, 0.2, Q_MIN].filter((q) => q <= (Q_BY_SIDE[side] || 0.75));
+    const puntaje = (f, q) => (FPS_SCORE[f] || 0) + 20 * q - (q < 0.3 ? (0.3 - q) * 250 : 0);
+    const rectsPorFps = new Map();
+    const intentos = [];
+    let fps = fps0, q = qs.find((x) => x <= (q0 != null ? q0 + 0.05 : qs[0])) || qs[0];
+    let k = 1; // corrección: peso real / peso estimado
+    const estimado = (f, qq) => (sampleAvg(an, side, qq) * eff(f) + 32 * (an.distinct ? an.distinct[f] || eff(f) : eff(f)) + 400) * k;
+    const probados = new Set();
+    for (let i = 0; i < 12; i++) {
+      probados.add(fps + "@" + q);
+      if (!rectsPorFps.has(fps)) rectsPorFps.set(fps, new Map());
+      const p = plan(frames.length, dur, fps, captureFps);
+      const ultimo = fps === fpsList[fpsList.length - 1] && q === Q_MIN;
+      const r = await encodeDeltaFrames(frames, p, q, side, rectsPorFps.get(fps), { onProgress, signal, fps, limite: ultimo ? Infinity : MAX_STICKER_BYTES });
+      if (!r.cortado) {
+        if (syncMs > 0) r.out[0] = { ...r.out[0], durationMs: r.out[0].durationMs + syncMs };
+        const bytes = buildAnimatedWebp(r.out, exifWhatsApp(exifMeta), side);
+        intentos.push({ fps, q, kb: Math.round(bytes.length / 1000) });
+        if (bytes.length <= MAX_STICKER_BYTES || ultimo) {
+          if (bytes.length > MAX_STICKER_BYTES) { log("info", "pack:intentos", { intentos }); throw new Error(`Este tramo no cabe en ${Math.round(MAX_STICKER_BYTES / 1000)} KB ni a 5 fps (${Math.round(bytes.length / 1000)} KB). Elige un tramo más corto.`); }
+          let res = { bytes, side, fps, q, frames: r.out.length };
+          // Si sobró mucho espacio, un intento más con mejor calidad (mismos fps; las zonas ya se conocen).
+          const qMas = qs.filter((x) => x > q && !probados.has(fps + "@" + x)).reverse()
+            .find((x) => (bytes.length * sampleAvg(an, side, x)) / sampleAvg(an, side, q) < MAX_STICKER_BYTES * 0.95);
+          if (bytes.length < MAX_STICKER_BYTES * 0.82 && qMas) {
+            const r2 = await encodeDeltaFrames(frames, p, qMas, side, rectsPorFps.get(fps), { onProgress, signal, fps, limite: MAX_STICKER_BYTES });
+            if (!r2.cortado) {
+              if (syncMs > 0) r2.out[0] = { ...r2.out[0], durationMs: r2.out[0].durationMs + syncMs };
+              const b2 = buildAnimatedWebp(r2.out, exifWhatsApp(exifMeta), side);
+              intentos.push({ fps, q: qMas, kb: Math.round(b2.length / 1000), mejora: true });
+              if (b2.length <= MAX_STICKER_BYTES) res = { bytes: b2, side, fps, q: qMas, frames: r2.out.length };
+            } else intentos.push({ fps, q: qMas, mejora: "no cupo" });
+          }
+          log("info", "pack:intentos", { intentos });
+          return res;
+        }
+        k *= bytes.length / estimado(fps, q);
+      } else {
+        const proy = r.proy;
+        intentos.push({ fps, q, cortado: Math.round(r.frac * 100) + "%", proyKB: Math.round(proy / 1000) });
+        k *= proy / estimado(fps, q);
+      }
+      // Siguiente opción: la de mejor puntaje que, con la estimación corregida, quepa con margen.
+      let mejor = null;
+      for (const f of fpsList) for (const qq of qs) {
+        if (probados.has(f + "@" + qq)) continue;
+        if (estimado(f, qq) > MAX_STICKER_BYTES * 0.96) continue;
+        const sc = puntaje(f, qq);
+        if (!mejor || sc > mejor.sc) mejor = { f, qq, sc };
+      }
+      if (!mejor) mejor = { f: fpsList[fpsList.length - 1], qq: Q_MIN };
+      if (probados.has(mejor.f + "@" + mejor.qq)) break;
+      fps = mejor.f; q = mejor.qq;
+      if (onProgress) onProgress(`Ajustando para que quepa (${fps} fps, calidad ${Math.round(q * 100)})…`, 0);
+    }
+    log("info", "pack:intentos", { intentos });
+    throw new Error(`Este tramo no cabe en ${Math.round(MAX_STICKER_BYTES / 1000)} KB. Elige un tramo más corto.`);
   }
 
   // Estimación barata (con las huellas de 32×32) de qué fracción de cada cuadro cambia.
@@ -675,9 +992,7 @@
       const cache = new Map();
       const out = [];
       let prevF = null;
-      if (PACK() && !still) {
-        await encodeDeltaFrames(frames, p, q, side, out, rects, { onProgress, signal, fps });
-      } else for (let k = 0; k < p.length; k++) {
+      for (let k = 0; k < p.length; k++) {
         checkAbort(signal);
         const f = frames[p[k].idx];
         const prev = out[out.length - 1];
@@ -1109,7 +1424,9 @@
     if (!oggCheck.ok) throw new Error("El audio generado no se puede reproducir: " + oggCheck.error);
 
     const exifMeta = await stickerMeta({ packName, publisher, soundSha });
-    const w = await encodeWebp(an, side, fps, exifMeta, { onProgress: prog, signal, syncMs, still, qHint: cell && cell.q != null ? cell.q : null });
+    const w = PACK() && !still
+      ? await encodePack(an, side, fps, cell && cell.q != null ? cell.q : null, exifMeta, { onProgress: prog, signal, syncMs })
+      : await encodeWebp(an, side, fps, exifMeta, { onProgress: prog, signal, syncMs, still, qHint: cell && cell.q != null ? cell.q : null });
     const info = {
       tipo: an.visual.kind, ajuste: an.fit,
       duracion: dur, duracionAudio: A.dur, segundosAudio: Math.max(1, Math.round(A.dur)),

@@ -2,7 +2,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const MAX = Motor.MAX_SEG;
-  const VERSION = "1.4.3";
+  const VERSION = "1.4.4";
 
   // ================================================================ utilidades
   const LOG = [];
