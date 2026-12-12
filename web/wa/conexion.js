@@ -15,7 +15,7 @@
     es: {
       titulo: "Stickers con Sonido", cerrar: "Volver a la app", conectando: "Conectando con WhatsApp…",
       vinc_t: "Vincula tu WhatsApp", vinc_d: "Una sola vez. Así la app puede enviar tus stickers con sonido.",
-      num_lbl: "Número de este WhatsApp", cc: "Código de país", num_ph: "Tu número (ej. 987 654 321)", num_aria: "Número",
+      num_lbl: "Número de este WhatsApp", cc: "Código de país", frecuentes: "Frecuentes", todos: "Todos los países", num_ph: "Tu número", num_aria: "Número",
       obtener: "Obtener código", pidiendo: "Pidiendo código…", err_num: "Escribe tu número completo.",
       err_cod: "No se pudo pedir el código: {e}. Toca «Reiniciar conexión» o prueba en unos segundos.",
       reiniciar: "Reiniciar conexión", verweb: "Ver WhatsApp Web (avanzado)",
@@ -34,7 +34,7 @@
     en: {
       titulo: "Stickers with Sound", cerrar: "Back to the app", conectando: "Connecting to WhatsApp…",
       vinc_t: "Link your WhatsApp", vinc_d: "Just once. This lets the app send your stickers with sound.",
-      num_lbl: "Number of this WhatsApp", cc: "Country code", num_ph: "Your number (e.g. 987 654 321)", num_aria: "Number",
+      num_lbl: "Number of this WhatsApp", cc: "Country code", frecuentes: "Frequent", todos: "All countries", num_ph: "Your number", num_aria: "Number",
       obtener: "Get code", pidiendo: "Requesting code…", err_num: "Enter your full number.",
       err_cod: "Could not get the code: {e}. Tap “Restart connection” or try again in a few seconds.",
       reiniciar: "Restart connection", verweb: "View WhatsApp Web (advanced)",
@@ -62,7 +62,7 @@
   const big = (ic, cls) => el("div", { class: "big " + (cls || "") }, ico(ic));
 
   // ------------------------------------------------------------ estado
-  const S = { vista: "cargando", codigo: "", error: "", pend: null, chats: [], filtro: "", envio: null, oculto: false, numero: "", pais: "51" };
+  const S = { vista: "cargando", codigo: "", error: "", pend: null, chats: [], filtro: "", envio: null, oculto: false, numero: "", pais: "", paisIso: "" };
   let host, root, body;
 
   // ------------------------------------------------------------ montaje
@@ -90,7 +90,7 @@
       .row{display:flex;gap:8px;align-items:center}
       input{background:var(--bg);border:1px solid var(--li);border-radius:14px;color:var(--fg);font-size:17px;padding:13px;width:100%;outline:none}
       input:focus{border-color:var(--v);box-shadow:0 0 0 2px var(--cl)}
-      .cc{width:92px;flex:none;text-align:center}
+      .cc{width:118px;flex:none;align-self:stretch;position:relative;background:var(--bg);border:1px solid var(--li);border-radius:14px;color:var(--fg);font-size:17px;display:flex;align-items:center;justify-content:center;gap:4px}.cc::after{content:"";border:5px solid transparent;border-top-color:var(--mu);margin:6px 0 0 4px}.cc:focus-within{border-color:var(--v);box-shadow:0 0 0 2px var(--cl)}.cc-sel{position:absolute;inset:0;opacity:0;width:100%;height:100%;font-size:16px;cursor:pointer}
       .btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;border:1.5px solid var(--v);border-radius:999px;min-height:50px;padding:10px 16px;font-size:15.5px;font-weight:500;background:var(--v);color:#fff;margin-top:12px}
       .btn.sec{background:transparent;color:var(--v)}.btn.link{background:none;border-color:transparent;color:var(--v);min-height:42px;margin-top:4px;font-size:14px}.btn:disabled{opacity:.5}
       .codigo{display:flex;gap:6px;justify-content:center;margin:16px 0 6px;flex-wrap:nowrap}
@@ -134,20 +134,52 @@
     const V = VISTAS[S.vista] || VISTAS.cargando;
     body.append(...[].concat(V()).filter(Boolean));
   }
+  // ------------------------------------------------------------ países (código ISO + prefijo telefónico)
+  // El nombre se toma del propio sistema (Intl.DisplayNames) en el idioma de la app.
+  const PAISES = ["AF93","AL355","DZ213","AS1","AD376","AO244","AI1","AG1","AR54","AM374","AW297","AU61","AT43","AZ994","BS1","BH973","BD880","BB1","BY375","BE32","BZ501","BJ229","BM1","BT975","BO591","BA387","BW267","BR55","VG1","BN673","BG359","BF226","BI257","KH855","CM237","CA1","CV238","KY1","CF236","TD235","CL56","CN86","CO57","KM269","CG242","CD243","CK682","CR506","CI225","HR385","CU53","CW599","CY357","CZ420","DK45","DJ253","DM1","DO1","EC593","EG20","SV503","GQ240","ER291","EE372","SZ268","ET251","FK500","FO298","FJ679","FI358","FR33","GF594","PF689","GA241","GM220","GE995","DE49","GH233","GI350","GR30","GL299","GD1","GP590","GU1","GT502","GG44","GN224","GW245","GY592","HT509","HN504","HK852","HU36","IS354","IN91","ID62","IR98","IQ964","IE353","IM44","IL972","IT39","JM1","JP81","JE44","JO962","KZ7","KE254","KI686","XK383","KW965","KG996","LA856","LV371","LB961","LS266","LR231","LY218","LI423","LT370","LU352","MO853","MG261","MW265","MY60","MV960","ML223","MT356","MH692","MQ596","MR222","MU230","YT262","MX52","FM691","MD373","MC377","MN976","ME382","MS1","MA212","MZ258","MM95","NA264","NR674","NP977","NL31","NC687","NZ64","NI505","NE227","NG234","NU683","KP850","MK389","MP1","NO47","OM968","PK92","PW680","PS970","PA507","PG675","PY595","PE51","PH63","PL48","PT351","PR1","QA974","RE262","RO40","RU7","RW250","KN1","LC1","PM508","VC1","WS685","SM378","ST239","SA966","SN221","RS381","SC248","SL232","SG65","SX1","SK421","SI386","SB677","SO252","ZA27","KR82","SS211","ES34","LK94","SD249","SR597","SE46","CH41","SY963","TW886","TJ992","TZ255","TH66","TL670","TG228","TO676","TT1","TN216","TR90","TM993","TC1","TV688","UG256","UA380","AE971","GB44","US1","UY598","VI1","UZ998","VU678","VA379","VE58","VN84","WF681","YE967","ZM260","ZW263"].map((x) => ({ iso: x.slice(0, 2), cc: x.slice(2) }));
+  const FRECUENTES = ["PE", "MX", "CO", "AR", "CL", "EC", "BO", "VE", "ES", "US"];
+  let nombresPais = null;
+  function nombrePais(iso) {
+    try { nombresPais = nombresPais || new Intl.DisplayNames([LANG], { type: "region" }); return nombresPais.of(iso) || iso; }
+    catch (_) { return iso; }
+  }
+  const bandera = (iso) => String.fromCodePoint(...[...iso].map((c) => 0x1f1a5 + c.charCodeAt(0)));
+  function paisInicial() {
+    try { const g = localStorage.getItem("scs_pais"); if (g && PAISES.some((p) => p.iso === g)) return g; } catch (_) {}
+    const reg = ((navigator.language || "").split("-")[1] || "").toUpperCase();
+    return PAISES.some((p) => p.iso === reg) ? reg : "PE";
+  }
+  // Prefijos donde el 0 inicial sí forma parte del número internacional.
+  const CON_CERO = ["39", "225", "378", "379"];
+
   const ir = (v) => { S.vista = v; pintar(); };
 
   const VISTAS = {
     cargando: () => [el("div", { class: "spin" }), el("div", { class: "center muted" }, tt("conectando"))],
 
     vincular: () => {
-      const cc = el("input", { class: "cc", inputmode: "numeric", value: "+" + S.pais, "aria-label": tt("cc") });
+      if (!S.paisIso) S.paisIso = paisInicial();
+      const actual = () => PAISES.find((p) => p.iso === S.paisIso) || PAISES.find((p) => p.iso === "PE");
+      const ver = el("span", { class: "cc-ver" });
+      const sel = el("select", { class: "cc-sel", "aria-label": tt("cc") });
+      const opcion = (p) => el("option", { value: p.iso }, `${bandera(p.iso)} ${nombrePais(p.iso)} (+${p.cc})`);
+      const frec = FRECUENTES.map((i) => PAISES.find((p) => p.iso === i)).filter(Boolean);
+      const resto = PAISES.slice().sort((a, b) => nombrePais(a.iso).localeCompare(nombrePais(b.iso), LANG));
+      sel.append(el("optgroup", { label: tt("frecuentes") }, frec.map(opcion)), el("optgroup", { label: tt("todos") }, resto.map(opcion)));
+      const mostrar = () => { const p = actual(); ver.textContent = `${bandera(p.iso)} +${p.cc}`; sel.value = p.iso; };
+      sel.onchange = () => { S.paisIso = sel.value; try { localStorage.setItem("scs_pais", S.paisIso); } catch (_) {} mostrar(); };
+      mostrar();
+      const cc = el("div", { class: "cc" }, ver, sel);
       const num = el("input", { inputmode: "tel", placeholder: tt("num_ph"), value: S.numero, "aria-label": tt("num_aria") });
       const go = btn("link", tt("obtener"), "");
       const err = S.error ? el("div", { class: "err muted", style: "margin-top:10px" }, S.error) : null;
       go.onclick = async () => {
-        S.pais = cc.value.replace(/\D/g, "") || "51"; S.numero = num.value;
-        const tel = S.pais + num.value.replace(/\D/g, "");
-        if (tel.length < 9) { S.error = tt("err_num"); return pintar(); }
+        S.pais = actual().cc; S.numero = num.value;
+        let nac = num.value.replace(/\D/g, "");
+        if (nac.startsWith(S.pais) && nac.length > S.pais.length + 6) nac = nac.slice(S.pais.length); // pegó el número con prefijo
+        if (!CON_CERO.includes(S.pais)) nac = nac.replace(/^0+/, "");                         // 0 de larga distancia nacional
+        const tel = S.pais + nac;
+        if (nac.length < 4 || tel.length < 8) { S.error = tt("err_num"); return pintar(); }
         S.error = ""; go.disabled = true; go.replaceChildren(el("span", null, tt("pidiendo")));
         try { S.codigo = await pedirCodigo(tel); ir("codigo"); }
         catch (e) { log("error", "vincular:codigo", e); S.error = tt("err_cod", { e: e.message || e }); pintar(); }
